@@ -1,0 +1,1 @@
+-Wl,--wrap=CreateFileW,--wrap=DeleteFileW,--wrap=GetFileAttributesW,--wrap=GetFileAttributesExW,--wrap=SetFileAttributesW,--wrap=FindFirstFileW,--wrap=CreateDirectoryW,--wrap=RemoveDirectoryW,--wrap=MoveFileW,--wrap=_wfopen,--wrap=_wfreopen,--wrap=fopen,--wrap=freopen

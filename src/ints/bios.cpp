@@ -8518,7 +8518,10 @@ void showBIOSSetup(const char* card, int x, int y) {
     if (control->opt_securemode || control->SecureMode())
         strcpy(pcname, "N/A");
     else {
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+        strcpy(pcname, "WINCE"); /* CE: no GetComputerName */
+        if (false)
+#elif defined(WIN32)
         DWORD size = DOSNAMEBUF;
         GetComputerName(pcname, &size);
         if (!size)

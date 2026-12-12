@@ -1597,7 +1597,13 @@ public:
 			WORD cur_kb_layout = LOWORD(GetKeyboardLayout(0));
 			WORD cur_kb_subID  = 0;
 			char layoutID_string[KL_NAMELENGTH];
+#if defined(_WIN32_WCE)
+			wchar_t layoutID_wstring[KL_NAMELENGTH];
+			if (GetKeyboardLayoutNameW(layoutID_wstring) &&
+			    WideCharToMultiByte(CP_ACP, 0, layoutID_wstring, -1, layoutID_string, KL_NAMELENGTH, NULL, NULL)) {
+#else
 			if (GetKeyboardLayoutName(layoutID_string)) {
+#endif
 				if (strlen(layoutID_string) == 8) {
 					int cur_kb_layout_by_name = (int)ConvHexWord((char*)&layoutID_string[4]);
 					layoutID_string[4] = 0;

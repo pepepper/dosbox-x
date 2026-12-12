@@ -144,7 +144,8 @@ void DOS_Drive_Cache::SetBaseDir(const char* baseDir, DOS_Drive *drive) {
         ReadDir(id,result,lresult);
     }
     // Get Volume Label
-#if defined (WIN32) || defined (OS2)
+    /* Windows CE: no GetVolumeInformation/GetDriveType; keep the default label */
+#if (defined (WIN32) && !defined(_WIN32_WCE)) || defined (OS2)
     char labellocal[256]={ 0 };
     char drives[4] = "C:\\";
     drives[0] = basePath[0];

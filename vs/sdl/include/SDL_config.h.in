@@ -309,4 +309,9 @@
 #undef SDL_HERMES_BLITTERS
 #undef SDL_ALTIVEC_BLITTERS
 
+/* Windows CE: no DIB parent window (same as the HX-DOS build) */
+#if defined(_WIN32_WCE) && !defined(SDL_WIN32_NO_PARENT_WINDOW)
+#define SDL_WIN32_NO_PARENT_WINDOW
+#endif
+
 #endif /* _SDL_config_h */

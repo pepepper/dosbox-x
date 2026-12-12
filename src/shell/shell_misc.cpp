@@ -1475,11 +1475,11 @@ bool DOS_Shell::Execute(char* name, const char* args) {
 	/* check for a drive change */
 	if (((strcmp(name + 1, ":") == 0) || (strcmp(name + 1, ":\\") == 0)) && isalpha(*name))
 	{
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE)
 		uint8_t c;uint16_t n;
 #endif
         if (!DOS_SetDrive(toupper(name[0])-'A')) {
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no host drive letters to automount */
  #if !defined(OSFREE)
             char char_no_upper = toupper(char_no);
             char char_yes_upper = toupper(char_yes);

@@ -2009,7 +2009,11 @@ inline int FileNo(FILE* file) { return reinterpret_cast<int>(_fileno(file)); }
 // Stat(), RmDir(), and IsDir() are not needed on Windows CE at this
 // time and thus not defined there.
 # else
+#  if defined(_WIN32_WCE) /* mingw32ce: _fileno() returns the HANDLE as void* */
+inline int FileNo(FILE* file) { return (int)(intptr_t)_fileno(file); }
+#  else
 inline int FileNo(FILE* file) { return _fileno(file); }
+#  endif
 inline int Stat(const char* path, StatStruct* buf) { return _stat(path, buf); }
 inline int RmDir(const char* dir) { return _rmdir(dir); }
 inline bool IsDir(const StatStruct& st) {

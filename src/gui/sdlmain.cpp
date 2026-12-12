@@ -184,7 +184,7 @@ char* revert_escape_newlines(const char* aMessage);
 # include <alsa/asoundlib.h>
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
 # include <shobjidl.h>
 #endif
 
@@ -407,7 +407,7 @@ extern bool IME_GetEnable();
 
 int NonUserResizeCounter = 0;
 
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no DWM */
 enum class CornerPreference {
     Default    = 0,
     DoNotRound = 1,
@@ -507,10 +507,20 @@ extern int aspect_ratio_x, aspect_ratio_y;
 extern bool sync_time, loadlang, addovl;
 extern bool bootguest, bootfast, bootvm;
 
+#if defined(_WIN32_WCE)
+/* CE has no process environment; use SDL's own table so SDL_VIDEODRIVER etc.
+   reach SDL. (A plain getenv() call is ambiguous with mingw32ce's <cstdlib>.) */
+# define getenv(x) SDL_getenv(x)
+#endif
+
 std::string dosboxpath="";
 std::string GetDOSBoxXPath(bool withexe=false) {
     std::string full;
-#if defined(HX_DOS) || defined(_WIN32_WINDOWS) /*wai_* is problematic */ || defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
+#if defined(_WIN32_WCE)
+    wchar_t wexepath[MAX_PATH];
+    GetModuleFileNameW(NULL, wexepath, MAX_PATH);
+    full=std::string(ce_w2a(wexepath));
+#elif defined(HX_DOS) || defined(_WIN32_WINDOWS) /*wai_* is problematic */ || defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
     char exepath[MAX_PATH];
     GetModuleFileName(NULL, exepath, sizeof(exepath));
     full=std::string(exepath);
@@ -585,11 +595,11 @@ const char *DKM_to_descriptive_string(const unsigned int dkm) {
     return "";
 }
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 ITaskbarList3 *winTaskbarList = NULL;
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 void WindowsTaskbarUpdatePreviewRegion(void) {
     if (winTaskbarList != NULL) {
         /* Windows 7/8/10: Tell the taskbar which part of our window contains the DOS screen */
@@ -860,7 +870,7 @@ void PrintScreenSizeInfo(void) {
 void Windows_GetWindowDPI(ScreenSizeInfo &info) {
     info.clear();
 
-# if !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+# if !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     HMONITOR mon;
     HWND hwnd;
 
@@ -1316,6 +1326,22 @@ bool systemmessagebox(char const * aTitle, char const * aMessage, char const * a
     bool result=tinyfd_messageBox(lTitle, lMessage, aDialogType, aIconType, aDefaultButton);
     free(lMessage);
     free(lTitle);
+#elif defined(_WIN32_WCE)
+    /* CE: the guest code page tables may not be set up yet (the message can come before DOS starts) and the
+       messages are host strings anyway, so convert with the host ANSI code page */
+    int result;
+    {
+        std::wstring wm, wt, wty, wi;
+        auto a2w = [](const std::string &a) {
+            int n = MultiByteToWideChar(CP_ACP, 0, a.c_str(), -1, NULL, 0);
+            std::wstring w(n > 0 ? (size_t)n : 1, L'\0');
+            if (n <= 0 || !MultiByteToWideChar(CP_ACP, 0, a.c_str(), -1, &w[0], n)) w[0] = 0;
+            w.resize(wcslen(w.c_str()));
+            return w;
+        };
+        wm = a2w(lDialogString); wt = a2w(lTitleString); wty = a2w(lDialogTypeStr); wi = a2w(lIconTypeStr);
+        result = tinyfd_messageBoxW(wt.c_str(), wm.c_str(), wty.c_str(), wi.c_str(), aDefaultButton);
+    }
 #else
     size_t msgLen = lDialogString.length() + 1;
     size_t titleLen = lTitleString.length() + 1;
@@ -2057,7 +2083,9 @@ void SDL_Prepare(void) {
     LOG(LOG_MISC,LOG_DEBUG)("Win32: Preparing main window to accept files dragged in from the Windows shell");
 
     SDL_PumpEvents();
+#if !defined(_WIN32_WCE) /* CE: no shell drag & drop */
     DragAcceptFiles(GetHWND(), TRUE);
+#endif
 #endif
 #endif
 #if !defined(C_SDL2)
@@ -2387,14 +2415,14 @@ Bitu GFX_SetSize(Bitu width, Bitu height, Bitu flags, double scalex, double scal
 #endif
     UpdateWindowDimensions();
     UpdateUserCursorScreenDimensions();
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     WindowsTaskbarUpdatePreviewRegion();
 #endif
 
     return retFlags;
 }
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 // WARNING: Not recommended, there is danger you cannot exit emulator because mouse+keyboard are taken
 static bool enable_hook_everything = false;
 #endif
@@ -2405,7 +2433,7 @@ static bool enable_hook_everything = false;
 // danger you become trapped in the DOSBox-X emulator!
 static bool enable_hook_special_keys = true;
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 // Whether or not to hook Num/Scroll/Caps lock in order to give the guest OS full control of the
 // LEDs on the keyboard (i.e. the LEDs do not change until the guest OS changes their state).
 // This flag also enables code to set the LEDs to guest state when setting mouse+keyboard capture,
@@ -2413,7 +2441,7 @@ static bool enable_hook_special_keys = true;
 static bool enable_hook_lock_toggle_keys = true;
 #endif
 
-#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 // and this is where we store host LED state when capture is set.
 static bool on_capture_num_lock_was_on = true; // reasonable guess
 static bool on_capture_scroll_lock_was_on = false;
@@ -2421,7 +2449,7 @@ static bool on_capture_caps_lock_was_on = false;
 #endif
 
 static bool exthook_enabled = false;
-#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 static HHOOK exthook_winhook = NULL;
 
 #if !defined(__MINGW32__)
@@ -2582,7 +2610,7 @@ void DoExtendedKeyboardHook(bool enable) {
     if (exthook_enabled == enable)
         return;
 
-#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     if (enable) {
         if (!exthook_winhook) {
             exthook_winhook = SetWindowsHookEx(WH_KEYBOARD_LL, WinExtHookKeyboardHookProc, GetModuleHandle(NULL), 0);
@@ -2761,7 +2789,7 @@ void CaptureMouseNotifyWin32(bool lck)
     break;
     case AUTOLOCK_FEEDBACK_FLASH:
     {
-# if !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+# if !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         const auto cnt = lck ? 4 : 2;
         const auto tim = lck ? 80 : 40;
         const auto wnd = GetHWND();
@@ -4305,7 +4333,7 @@ static void GUI_StartUp() {
     // SDL_VIDEO_WINDOW_POS environment variable then "windowposition" setting should have no effect.
     // SDL2 position is set later, using SDL_SetWindowPosition()
 #if !defined(C_SDL2)
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     MONITORINFO info;
     if (sdl.displayNumber>0) {
         xyp xy={0};
@@ -4331,7 +4359,7 @@ static void GUI_StartUp() {
 #else
         setenv("SDL_VIDEO_WINDOW_POS",(std::to_string(posx)+","+std::to_string(posy)).c_str(),0);
 #endif
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     } else if (sdl.displayNumber>0 && !(posx == -2 && posy == -2)) {
         safe_strncpy(pos, "SDL_VIDEO_WINDOW_POS=", sizeof(pos));
         safe_strcat(pos, (std::to_string(info.rcMonitor.left+200)+","+std::to_string(info.rcMonitor.top+200)).c_str());
@@ -4425,7 +4453,7 @@ static void GUI_StartUp() {
     /* Please leave the Splash screen stuff in working order in DOSBox-X. We spend a lot of time making DOSBox-X. */
     //ShowSplashScreen();   /* I will keep the splash screen alive. But now, the BIOS will do it --J.C. */
 
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
     if (section->Get_bool("forcesquarecorner") && UpdateWindows11RoundCorners(GetHWND(), CornerPreference::DoNotRound))
         LOG_MSG("SDL: Windows 11 round corners will be disabled.");
     AllowDarkMode(GetHWND(), TRUE);
@@ -5557,7 +5585,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
 #if !defined(C_SDL2)
         case SDL_BUTTON_WHEELUP: /* Ick, really SDL? */
 			if (wheel_key && (wheel_guest || !dos_kernel_disabled)) {
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
                 if (wheel_key<4) {
                     INPUT ip = {0};
                     ip.type = INPUT_KEYBOARD;
@@ -5590,7 +5618,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
 			break;
         case SDL_BUTTON_WHEELDOWN: /* Ick, really SDL? */
 			if (wheel_key && (wheel_guest || !dos_kernel_disabled)) {
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
                 if (wheel_key<4) {
                     INPUT ip = {0};
                     ip.type = INPUT_KEYBOARD;
@@ -7395,7 +7423,7 @@ bool DEBUG_IsDebuggerConsoleVisible(void);
 #endif
 
 void DOSBox_ShowConsole() {
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     CONSOLE_SCREEN_BUFFER_INFO csbi;
     COORD crd;
     HWND hwnd;
@@ -7979,6 +8007,10 @@ void DOS_InitClock();
 // NTS: I intend to add code that not only indicates High DPI awareness but also queries the monitor DPI
 //      and then factor the DPI into DOSBox-X's scaler and UI decisions.
 void Windows_DPI_Awareness_Init() {
+#if defined(_WIN32_WCE)
+    /* CE: no DPI awareness APIs */
+}
+#else
     // if the user says not to from the command line, or disables it from dosbox-x.conf, then don't enable DPI awareness.
     if (!dpi_aware_enable || control->opt_disable_dpi_awareness)
         return;
@@ -8012,6 +8044,7 @@ void Windows_DPI_Awareness_Init() {
         __SetProcessDPIAware();
     }
 }
+#endif /* _WIN32_WCE */
 #endif
 
 bool VM_Boot_DOSBox_Kernel() {
@@ -8150,7 +8183,7 @@ void SetWindowTransparency(int trans) {
     double alpha = (double)(100-trans)/100;
 #if defined(C_SDL2)
     SDL_SetWindowOpacity(sdl.window,alpha);
-#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     SetWindowLong(GetHWND(), GWL_EXSTYLE, GetWindowLong(GetHWND(), GWL_EXSTYLE) | WS_EX_LAYERED);
     SetLayeredWindowAttributes(GetHWND(), 0, 255 * alpha, LWA_ALPHA);
 #elif defined(MACOSX)
@@ -8519,7 +8552,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 
     control=&myconf;
 
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: COM via ole32 not linked */
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 #endif
 
@@ -8866,6 +8899,16 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         *  isatty() returns true even though STDIN/STDOUT/STDERR do not exist even if run from the command prompt. */
         if (control->opt_promptfolder < 0)
             control->opt_promptfolder = !default_config ? 1 : 0;
+#if defined(_WIN32_WCE)
+        /* CE: there is no folder dialog; the working directory is the program folder */
+        if (control->opt_promptfolder > 0 && workdirdef.empty()) {
+            control->opt_promptfolder = 0;
+            if (exepath.size() && chdir(exepath.c_str()) == -1)
+                LOG(LOG_GUI, LOG_ERROR)("sdlmain.cpp main() failed to change to the program directory.");
+            control->opt_used_defaultdir = true;
+            usecfgdir = false;
+        }
+#endif
 #else
         std::unique_ptr<char[]> cwd(new char[PATH_MAX]);
         if (control->opt_promptfolder < 0 && getcwd(cwd.get(), PATH_MAX) != nullptr)
@@ -8926,7 +8969,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
                 if (ans == 1) {workdirsave=1;workdirsaveas=path;}
                 else if (ans == 0) workdirsave=2;
             }
-#elif defined(WIN32) && !defined(HX_DOS)
+#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no folder prompt */
             std::wstring path = win32_prompt_folder(default_folder);
             if (path.empty()) {
                 if (MessageBox(NULL, quitstr, "Run DOSBox-X?", MB_YESNO)==IDNO) {
@@ -8964,7 +9007,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #endif
 
             if(!path.empty()) {
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
                 /* our stat override makes wstat impossible */
                 if(_wchdir(path.c_str())) {
                     MessageBoxW(NULL, path.c_str(), L"Failed to change to the selected path.", MB_OK);
@@ -8985,7 +9028,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
                     return 1;
                 }
 #endif
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
                 int len = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr, nullptr);
                 std::string utf8(len - 1, '\0');
                 WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, &utf8[0], len, nullptr, nullptr);
@@ -9001,7 +9044,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
     /* -- Parse configuration files */
     {
 
-#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         {
             DISPLAY_DEVICE dd;
             unsigned int i = 0;
@@ -9463,7 +9506,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #endif
             }
         }
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         if (!enableime&&!tonoime) ImmDisableIME((DWORD)(-1));
 #endif
     }
@@ -9482,7 +9525,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 	if (!js_heap) E_Exit("Unable to initialize ECMA heap");//TODO: or maybe this emulator can run without ECMAScript even if compiled
 #endif
 
-#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(C_SDL2) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         {
             DISPLAY_DEVICE dd;
             unsigned int i = 0;
@@ -9514,7 +9557,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 
         /* -- [debug] setup console */
 #if C_DEBUG
-# if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+# if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         /* Can't disable the console with debugger enabled */
         if (control->opt_noconsole) {
             LOG(LOG_MISC,LOG_DEBUG)("-noconsole: hiding Win32 console window");
@@ -9524,7 +9567,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 # endif
 #endif
 
-#if defined(WIN32)
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no console */
         /* -- Windows: set console control handler */
         SetConsoleCtrlHandler((PHANDLER_ROUTINE) ConsoleEventHandler,TRUE);
 #endif
@@ -9602,7 +9645,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #if defined(MACOSX)
 				/* Try not to look extra tiny on Retina displays */
 				dpi_aware_enable = false;
-#elif defined(WIN32) && !defined(HX_DOS)
+#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no DPI awareness API */
 				dpi_aware_enable = true;
 #if !defined(C_SDL2)
                 if (!control->opt_fullscreen && !static_cast<Section_prop *>(control->GetSection("sdl"))->Get_bool("fullscreen"))
@@ -10192,7 +10235,7 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         mainMenu.screenHeight = (unsigned int)sdl.surface->h;
         mainMenu.updateRect();
 #endif
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         /* Windows 7 taskbar extension support */
         {
             HRESULT hr;
@@ -10820,7 +10863,7 @@ fresh_boot:
 
         SDL_Quit();//Let's hope sdl will quit as well when it catches an exception
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
         if (winTaskbarList != NULL) {
                 winTaskbarList->Release();
                 winTaskbarList = NULL;

@@ -31,6 +31,13 @@ enum class FPUTag
 };
 
 #pragma pack(push,1)
+/* PE/COFF ARM objects (Windows CE) cannot express alignment > 8 */
+#if defined(_WIN32_WCE)
+# define DB_ALIGNAS16 alignas(8)
+#else
+# define DB_ALIGNAS16 alignas(16)
+#endif
+
 union alignas(8) FPU_Reg_64 {
 	struct {
 		uint64_t	mantissa:52;		// [51:0]
@@ -70,7 +77,7 @@ static_assert( sizeof(FPU_Reg_32) == 4, "FPU_Reg_32 error" );
 #define FPU_Reg_32_exponent_bias	(127)
 
 #pragma pack(push,1)
-union alignas(16) MMX_reg {
+union DB_ALIGNAS16 MMX_reg {
 
 	uint64_t q;
 
@@ -182,7 +189,7 @@ static_assert(sizeof(MMX_reg) == 16, "MMX packing error");
 #pragma pack(pop)
 
 #pragma pack(push,1)
-union alignas(16) XMM_Reg {
+union DB_ALIGNAS16 XMM_Reg {
 	FPU_Reg_32		f32[4];
 	FPU_Reg_64		f64[2];
 
@@ -214,7 +221,7 @@ extern MMX_reg * reg_mmx[8];
 extern MMX_reg * lookupRMregMM[256];
 
 #pragma pack(push,1)
-union alignas(16) FPU_Reg_80
+union DB_ALIGNAS16 FPU_Reg_80
 {
 // TODO: The configure script needs to use "long double" on x86/x86_64 and verify sizeof(long double) == 10,
 //       else undef a macro to let the code emulate long double 80-bit IEEE. Also needs to determine host

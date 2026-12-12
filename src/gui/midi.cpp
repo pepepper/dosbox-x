@@ -99,7 +99,7 @@ static struct {
 #include "midi_mt32.h"
 #endif
 
-#if C_FLUIDSYNTH || defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if C_FLUIDSYNTH || defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 #include "midi_synth.h"
 #endif
 
@@ -112,11 +112,11 @@ static struct {
 #include "midi_coremidi.h"
 #include "midi_coreaudio.h"
 
-#elif defined (WIN32)
+#elif defined (WIN32) && !defined(_WIN32_WCE)
 
 #include "midi_win32.h"
 
-#else
+#elif !defined(_WIN32_WCE) /* Windows CE: no MIDI output backend (yet) */
 
 #include "midi_oss.h"
 
@@ -612,7 +612,7 @@ public:
 		Section_prop * section = static_cast<Section_prop *>(configuration);
 		const char * dev=section->Get_string("mididevice");
 		std::string fullconf = section->Get_string("midiconfig");
-#if C_FLUIDSYNTH || defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if C_FLUIDSYNTH || defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 		synthsamplerate = section->Get_int("samplerate");
 		if (synthsamplerate == 0) synthsamplerate = 44100;
 #endif

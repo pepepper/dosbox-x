@@ -232,18 +232,31 @@ int get_expanded_files(const std::string &path, std::vector<std::string> &paths,
 
 #if defined(WIN32)
     HANDLE hFind;
+#if defined(_WIN32_WCE)
+    /* CE: wide-char API only; there is no ANSI fallback */
+    WIN32_FIND_DATAW fd;
+#else
     WIN32_FIND_DATA fd;
+#endif
     WIN32_FIND_DATAW fdw;
     host_cnv_char_t *host_name = CodePageGuestToHost((std::string(pdir)+"\\*.*").c_str());
     if (host_name != NULL) hFind = FindFirstFileW(host_name, &fdw);
+#if defined(_WIN32_WCE)
+    else hFind = INVALID_HANDLE_VALUE;
+#else
     else hFind = FindFirstFile((std::string(pdir)+"\\*.*").c_str(), &fd);
+#endif
     if (hFind != INVALID_HANDLE_VALUE) {
         do {
             const char* temp_name = NULL;
             if (host_name != NULL) temp_name = CodePageHostToGuest(fdw.cFileName);
             if (!((host_name != NULL ? fdw.dwFileAttributes : fd.dwFileAttributes) & FILE_ATTRIBUTE_DIRECTORY)) {
                 if (host_name == NULL)
+#if defined(_WIN32_WCE)
+                    ;
+#else
                     names.emplace_back(fd.cFileName);
+#endif
                 else if (temp_name != NULL)
                     names.emplace_back(temp_name);
             }

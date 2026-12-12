@@ -436,7 +436,7 @@ int CDROM_AllocateInterface(const char* physicalPath,int forceCD,uint16_t numDri
 	switch (CDROM_GetMountType(physicalPath,forceCD)) {
 		case 0x00: {	
 			LOG(LOG_MISC,LOG_NORMAL)("MSCDEX: Mounting physical cdrom: %s"	,physicalPath);
-#if defined (WIN32)
+#if defined (WIN32) && !defined(_WIN32_WCE)
 			// Check OS
 			OSVERSIONINFO osi;
 			osi.dwOSVersionInfoSize = sizeof(osi);

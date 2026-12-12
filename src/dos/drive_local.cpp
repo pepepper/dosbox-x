@@ -1212,11 +1212,19 @@ void drivezRegister(std::string const& path, std::string const& target_dir, bool
     if (path.size()) {
 #if defined(WIN32)
         HANDLE hFind;
+#if defined(_WIN32_WCE)
+        WIN32_FIND_DATAA_CE fd; /* CE: no ANSI FindFirstFile; fallback path unused */
+#else
         WIN32_FIND_DATA fd;
+#endif
         WIN32_FIND_DATAW fdw;
         host_cnv_char_t *host_name = CodePageGuestToHost((path+"\\*.*").c_str());
         if (host_name != NULL) hFind = FindFirstFileW(host_name, &fdw);
+#if defined(_WIN32_WCE)
+        else hFind = INVALID_HANDLE_VALUE;
+#else
         else hFind = FindFirstFile((path+"\\*.*").c_str(), &fd);
+#endif
         if (hFind != INVALID_HANDLE_VALUE) {
             do {
                 const char* temp_name = NULL;
@@ -1228,7 +1236,11 @@ void drivezRegister(std::string const& path, std::string const& target_dir, bool
                         names.emplace_back(temp_name);
                 } else if ((host_name == NULL || temp_name != NULL) && strcmp(host_name != NULL ? temp_name : fd.cFileName, ".") && strcmp(host_name != NULL ? temp_name : fd.cFileName, ".."))
                     names.push_back(std::string(host_name == NULL ? fd.cFileName : temp_name)+"/");
+#if defined(_WIN32_WCE)
+            } while(FindNextFileW(hFind, &fdw));
+#else
             } while(host_name != NULL ? FindNextFileW(hFind, &fdw) : FindNextFile(hFind, &fd));
+#endif
             FindClose(hFind);
         }
 #else
@@ -1437,7 +1449,7 @@ bool localDrive::FileCreate(DOS_File * * file,const char * name,uint16_t attribu
 
         HANDLE handle = CreateFileW(host_name, GENERIC_READ | GENERIC_WRITE, enable_share_exe ? (FILE_SHARE_READ | FILE_SHARE_WRITE) : 0, NULL, CREATE_ALWAYS, attribs, NULL);
         if(handle == INVALID_HANDLE_VALUE) return false;
-        int nHandle = _open_osfhandle((intptr_t)handle, _O_RDONLY);
+        int nHandle = _open_osfhandle((intptr_t)handle, _O_RDONLY); /* CE: identity (fd == HANDLE) */
         if (nHandle == -1) {CloseHandle(handle);return false;}
         hand = _wfdopen(nHandle, L"wb+");
 #else
@@ -2238,11 +2250,21 @@ unsigned long localDrive::GetCompressedSize(char* name) {
 	strcat(newname,name);
 	CROSS_FILENAME(newname);
 	dirCache.ExpandName(newname);
+#if defined(_WIN32_WCE)
+	/* CE: no GetCompressedFileSize; report the plain file size */
+	WIN32_FILE_ATTRIBUTE_DATA fad;
+	DWORD size = GetFileAttributesExW(ce_a2w(newname), GetFileExInfoStandard, &fad) ? fad.nFileSizeLow : INVALID_FILE_SIZE;
+	if (size != INVALID_FILE_SIZE) {
+		if (size != 0) {
+			unsigned long sectors_per_cluster, bytes_per_sector, free_clusters, total_clusters;
+			if (ce_GetDiskFreeSpaceA(newname, &sectors_per_cluster, &bytes_per_sector, &free_clusters, &total_clusters)) {
+#else
 	DWORD size = GetCompressedFileSize(newname, NULL);
 	if (size != INVALID_FILE_SIZE) {
 		if (size != 0 && size == GetFileSize(newname, NULL)) {
 			DWORD sectors_per_cluster, bytes_per_sector, free_clusters, total_clusters;
 			if (GetDiskFreeSpace(newname, &sectors_per_cluster, &bytes_per_sector, &free_clusters, &total_clusters)) {
+#endif
 				size = ((size - 1) | (sectors_per_cluster * bytes_per_sector - 1)) + 1;
 			}
 		}
@@ -2261,7 +2283,11 @@ HANDLE localDrive::CreateOpenFile(const char* name) {
 	strcat(newname,name);
 	CROSS_FILENAME(newname);
 	dirCache.ExpandName(newname);
+#if defined(_WIN32_WCE)
+	HANDLE handle=CreateFileW(ce_a2w(newname), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+#else
 	HANDLE handle=CreateFile(newname, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+#endif
 	if (handle==INVALID_HANDLE_VALUE)
 		DOS_SetError((uint16_t)GetLastError());
 	return handle;
@@ -2274,9 +2300,11 @@ unsigned long localDrive::GetSerial() {
 	dirCache.ExpandName(newname);
 	if (strlen(newname)>2&&newname[1]==':') {
 		unsigned long serial_number=0x1234;
+#if !defined(_WIN32_WCE) /* CE: no drive letters / GetVolumeInformation */
 		char volume[] = "A:\\";
 		volume[0]=newname[0];
 		GetVolumeInformation(volume, NULL, 0, &serial_number, NULL, NULL, NULL, 0);
+#endif
 		return serial_number;
 	}
 
@@ -2459,6 +2487,15 @@ bool localDrive::AllocationInfo64(uint32_t* _bytes_sector, uint32_t* _sectors_cl
         else
             diskToQuery = drive ? root : NULL;
 
+#if defined(_WIN32_WCE)
+        /* CE: no drive letters; query the object store / storage card holding basedir */
+        diskToQuery = basedir;
+        res = ce_GetDiskFreeSpaceA(diskToQuery, (unsigned long*)&dwSectPerClust, (unsigned long*)&dwBytesPerSect, (unsigned long*)&dwFreeClusters, (unsigned long*)&dwTotalClusters);
+        if(dwSectPerClust * dwBytesPerSect == 0) return false;
+        ULARGE_INTEGER FreeBytesAvailableToCaller, TotalNumberOfBytes;
+        if (!ce_GetDiskFreeSpaceExA(diskToQuery, (unsigned long long*)&FreeBytesAvailableToCaller.QuadPart, (unsigned long long*)&TotalNumberOfBytes.QuadPart, NULL))
+            return false;
+#else
         res = GetDiskFreeSpace(diskToQuery, &dwSectPerClust, &dwBytesPerSect, &dwFreeClusters, &dwTotalClusters);
         if(dwSectPerClust * dwBytesPerSect == 0) return false;
         ULARGE_INTEGER FreeBytesAvailableToCaller, TotalNumberOfBytes;
@@ -2467,6 +2504,7 @@ bool localDrive::AllocationInfo64(uint32_t* _bytes_sector, uint32_t* _sectors_cl
         if (!__GetDiskFreeSpaceExA)
             return false;
         __GetDiskFreeSpaceExA(diskToQuery, &FreeBytesAvailableToCaller, &TotalNumberOfBytes, NULL);
+#endif
         qwTotalClusters = TotalNumberOfBytes.QuadPart / (dwSectPerClust * dwBytesPerSect);
         qwFreeClusters = FreeBytesAvailableToCaller.QuadPart / (dwSectPerClust * dwBytesPerSect);
 
@@ -2574,10 +2612,15 @@ bool localDrive::AllocationInfo64(uint32_t* _bytes_sector, uint32_t* _sectors_cl
          if(drive > 26) drive = 0;
          char root[4] = "A:\\";
          root[0] = 'A' + drive - 1;
+#if defined(_WIN32_WCE)
+         (void)root;
+         res = ce_GetDiskFreeSpaceA(basedir, &dwSectPerClust, &dwBytesPerSect, &dwFreeClusters, &dwTotalClusters);
+#else
          if(basedir[0] == '\\' && basedir[1] == '\\')
              res = GetDiskFreeSpace(basedir, &dwSectPerClust, &dwBytesPerSect, &dwFreeClusters, &dwTotalClusters);
          else
              res = GetDiskFreeSpace(drive ? root : NULL, &dwSectPerClust, &dwBytesPerSect, &dwFreeClusters, &dwTotalClusters);
+#endif
          if(res) {
              unsigned long total = dwTotalClusters * dwSectPerClust;
              int ratio = total > 2097120 ? 64 : (total > 1048560 ? 32 : (total > 524280 ? 16 : (total > 262140 ? 8 : (total > 131070 ? 4 : (total > 65535 ? 2 : 1))))), ratio2 = ratio * dwBytesPerSect / 512;
@@ -3025,7 +3068,11 @@ bool LocalFile::LockFile(uint8_t mode, uint32_t pos, uint16_t size) {
                         lockWarn = false;
                         char caption[512];
                         strcat(strcpy(caption, "Windows reference: "), dynamic_cast<localDrive*>(Drives[GetDrive()])->getBasedir());
+#if defined(_WIN32_WCE)
+                        MessageBoxW(NULL, L"Record locking seems incorrectly implemented!\nConsult ...", ce_a2w(caption), MB_OK|MB_ICONSTOP);
+#else
                         MessageBox(NULL, "Record locking seems incorrectly implemented!\nConsult ...", caption, MB_OK|MB_ICONSTOP);
+#endif
                     }
                     return true;
                 }

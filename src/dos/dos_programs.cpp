@@ -84,7 +84,7 @@
 typedef char host_cnv_char_t;
 host_cnv_char_t *CodePageGuestToHost(const char *s);
 #endif
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) || defined(_WIN32_WCE) /* CE: stub implementation in src/platform/wince/ce_tinyfd.c */
 #include "../libs/tinyfiledialogs/tinyfiledialogs.h"
 #elif !defined(HX_DOS)
 #include "../libs/tinyfiledialogs/tinyfiledialogs.c"
@@ -440,7 +440,7 @@ void MountHelper(char drive, const char drive2[DOS_PATHLENGTH], std::string cons
     }
 }
 
-#if defined(WIN32)
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no host drive letters */
 # if !defined(OSFREE)
 void MenuMountDrive(char drive, const char drive2[DOS_PATHLENGTH]) {
 	std::vector<std::string> options;
@@ -1987,7 +1987,9 @@ FILE *retfile = NULL;
 FILE * fopen_lock(const char * fname, const char * mode, bool &readonly) {
     std::string fmode = mode;
     if (lockmount && fmode.size()>1 && fmode.back()=='+') {
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+        goto next; /* CE: no _open_osfhandle/LockFile; open without exclusive lock */
+#elif defined(WIN32)
         HANDLE hFile = CreateFile(fname, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hFile == INVALID_HANDLE_VALUE) {
             const host_cnv_char_t* host_name = CodePageGuestToHost(fname);
@@ -3802,7 +3804,7 @@ const uint8_t freedos_mbr[] = {
     0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
     0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x55,0xAA
 };
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE)
 #include <winioctl.h>
 #endif
 
@@ -3821,7 +3823,7 @@ static void lba2chs3(unsigned char *b3,uint32_t lba,const unsigned int gc,const 
 #if !defined(OSFREE)
 class IMGMAKE : public Program {
 public:
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no raw floppy access */
     bool OpenDisk(HANDLE* f, OVERLAPPED* o, uint8_t* name) const {
         o->hEvent = INVALID_HANDLE_VALUE;
         *f = CreateFile( (LPCSTR)name, GENERIC_READ | GENERIC_WRITE,
@@ -4045,7 +4047,7 @@ restart_int:
         bool ForceOverwrite = false;
         if (cmd->FindExist("-force",true))
             ForceOverwrite = true;
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE)
         // read from real floppy?
         if(cmd->FindString("-source",src,true)) {
             int retries = 10;
@@ -9748,7 +9750,7 @@ static void INT2FDBG_ProgramStart(Program * * make) {
 extern bool ctrlbrk;
 extern std::string startincon;
 #endif
-#if defined (WIN32) && !defined(HX_DOS)
+#if defined (WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: START cannot run host programs */
 #include <sstream>
 #include <shellapi.h>
 SHELLEXECUTEINFO lpExecInfo;
@@ -9794,7 +9796,7 @@ public:
             cmd--;
             cmd[0]='"';
         }
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
         char *cmdstr = cmd==NULL?NULL:(char *)strstr(cmd, cmd[0]=='"'?"\" ":" ");
         char buf[CROSS_LEN], dir[CROSS_LEN+15], str[CROSS_LEN*2];
         int k=0;

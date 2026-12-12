@@ -218,7 +218,9 @@ std::string GetAboutMsg(uint8_t* len) {
 void RebootConfig(std::string filename, bool confirm=false) {
     std::string exepath=GetDOSBoxXPath(true), para="-conf \""+filename+"\"";
     if ((!confirm||CheckQuit())&&exepath.size()) {
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+        ce_ShellExecuteA("open", exepath.c_str(), para.c_str(), SW_SHOWNORMAL);
+#elif defined(WIN32)
         ShellExecute(NULL, "open", exepath.c_str(), para.c_str(), NULL, SW_NORMAL);
 #elif defined(OS2)
         char LoadError[CCHMAXPATH] = {0};
@@ -240,7 +242,9 @@ void RebootLanguage(std::string filename, bool confirm=false) {
     if ((!confirm||CheckQuit())&&exepath.size()) {
         if (!stat(tmpconfig.c_str(), &st)) remove(tmpconfig.c_str());
         if (control->PrintConfig(tmpconfig.c_str(),false,true)&&!stat(tmpconfig.c_str(), &st)) para="-conf "+tmpconfig+" -eraseconf "+para;
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+        ce_ShellExecuteA("open", exepath.c_str(), para.c_str(), SW_SHOWNORMAL);
+#elif defined(WIN32)
         ShellExecute(NULL, "open", exepath.c_str(), para.c_str(), NULL, SW_NORMAL);
 #elif defined(OS2)
         char LoadError[CCHMAXPATH] = {0};
@@ -513,7 +517,7 @@ static GUI::ScreenSDL *UI_Startup(GUI::ScreenSDL *screen) {
     SDL_UpdateRect(sdlscreen, 0, 0, 0, 0);
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     WindowsTaskbarResetPreviewRegion();
 #endif
 
@@ -675,7 +679,7 @@ static void UI_Shutdown(GUI::ScreenSDL *screen) {
 #endif
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     DOSBox_SetSysMenu();
     WindowsTaskbarUpdatePreviewRegion();
 #endif
@@ -3468,7 +3472,7 @@ public:
             {
                 bool dark = false;
 
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE)
                 // ReSharper disable once CppDeclaratorDisambiguatedAsFunction
                 bool HostDarkMode(); // NOLINT(clang-diagnostic-vexing-parse)
                 dark = HostDarkMode();
@@ -3592,7 +3596,9 @@ public:
             }
         } else if (arg == MSG_Get("VISIT_HOMEPAGE")) {
             std::string url = "https://dosbox-x.com/";
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+            ce_ShellExecuteA("open", url.c_str(), NULL, SW_SHOWNORMAL);
+#elif defined(WIN32)
             ShellExecute(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
 #elif defined(OS2)
             char str[CCHMAXPATH];

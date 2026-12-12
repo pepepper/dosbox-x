@@ -499,7 +499,11 @@ void E_Exit(const char * format,...) {
 	LOG_MSG("E_Exit: %s\n",buf);
 #if defined(WIN32)
 	/* Most Windows users DON'T run DOSBox-X from the command line! */
+#if defined(_WIN32_WCE)
+	MessageBoxW(GetHWND(), ce_a2w(buf), L"E_Exit", MB_OK | MB_ICONEXCLAMATION);
+#else
 	MessageBox(GetHWND(), buf, "E_Exit", MB_OK | MB_ICONEXCLAMATION);
+#endif
 #endif
 #if C_DEBUG
 	endwin();

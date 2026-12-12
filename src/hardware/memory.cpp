@@ -2121,7 +2121,11 @@ bool alloc_mem_file() {
 
     DWORD attr, err;
 
+#if defined(_WIN32_WCE)
+    attr = GetFileAttributesW(ce_a2w(memory_file.c_str()));
+#else
     attr = GetFileAttributesA(memory_file.c_str());
+#endif
     if(attr == INVALID_FILE_ATTRIBUTES) {
         err = GetLastError();
         if(err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
@@ -2136,7 +2140,11 @@ bool alloc_mem_file() {
         return false;
     }
 
+#if defined(_WIN32_WCE)
+    memory_file_fd = CreateFileW(ce_a2w(memory_file.c_str()), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, NULL);
+#else
     memory_file_fd = CreateFile(memory_file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, NULL);
+#endif
     if(memory_file_fd == INVALID_HANDLE_VALUE) {
         free_mem_file();
         return false;
@@ -2151,6 +2159,7 @@ bool alloc_mem_file() {
         return false;
     }
 
+#if !defined(_WIN32_WCE) /* CE: no sparse files */
     {
         FILE_SET_SPARSE_BUFFER sp;
         DWORD retval;
@@ -2159,6 +2168,7 @@ bool alloc_mem_file() {
         if(DeviceIoControl(memory_file_fd, FSCTL_SET_SPARSE, &sp, sizeof(sp), NULL, 0, &retval, NULL) == 0)
             LOG_MSG("WARNING: Could not make memory file sparse");
     }
+#endif
 
     {
         LONG hi = (LONG)(memory_file_size >> 32ull);

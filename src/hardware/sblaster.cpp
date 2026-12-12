@@ -91,7 +91,7 @@
 #include "emu8k.h"
 using namespace std;
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no WASAPI */
 #include "mic_input_win32.h"
 #endif
 

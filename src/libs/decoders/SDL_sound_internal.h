@@ -50,7 +50,7 @@
 #  include <assert.h>
 #endif
 
-#ifdef _WIN32_WCE
+#if defined(_WIN32_WCE) && !defined(__MINGW32CE__) /* old eVC hack; mingw32ce has a working assert.h */
     extern char *strrchr(const char *s, int c);
 #   ifdef NDEBUG
 #       define assert(x)

@@ -509,6 +509,11 @@ case "$host" in
     ;;
 esac
        AM_CONDITIONAL(HAVE_WINDRES, test "x$WINDRES" != "x:")
+       case "$host" in
+           *-*-mingw32ce*) is_wince=yes ;;
+           *) is_wince=no ;;
+       esac
+       AM_CONDITIONAL(WINCE, test "x$is_wince" = "xyes")
        AM_CONDITIONAL(MACOSX, test "x$DBPLATFORM" = "xmac")
        AC_SUBST(WINDRES)
 
@@ -693,6 +698,13 @@ CPPFLAGS="$CPPFLAGS -I$pwd -I$pwd/vs/sdlnet/linux-host/include -I$pwd/vs/sdlnet/
 if test x$enable_emscripten != xyes; then
 dnl Some target detection and actions for them
 case "$host" in
+    *-*-mingw32ce*)
+       dnl Windows CE: coredll provides most of Win32; no DirectSound/IMM/OLE/setupapi
+       LIBS="$LIBS -lcommctrl -lmmtimer"
+       CXXFLAGS="$CXXFLAGS -mno-ms-bitfields"
+       dnl FEATURE: serial port pass-through (CE has COMx: devices and the comm APIs)
+       AC_DEFINE(C_DIRECTSERIAL, 1, [ Define to 1 if you want serial pass-through support (Win32, Posix and OS/2).])
+       ;;
     *-*-cygwin* | *-*-mingw32*)
        LIBS="$LIBS -lwinmm -ldsound -limm32 -lole32 -loleaut32 -lversion -lsetupapi"
        CXXFLAGS="$CXXFLAGS -mno-ms-bitfields"
@@ -835,10 +847,21 @@ case "$host_cpu" in
     c_unalignedmemory=yes
     ;;
    arm) # Mac OS X uname -m says "arm64", for some reason it becomes "arm" ?
+    case "$host_os" in
+      mingw32ce*)
+        dnl Windows CE (ARM926EJ-S, ARMv5TEJ): ARMv4 LE backend, no unaligned access
+        AC_DEFINE(C_TARGETCPU,ARMV4LE)
+        AC_MSG_RESULT(ARMv4/v5 Little Endian (Windows CE))
+        c_targetcpu="arm"
+        c_unalignedmemory=no
+        ;;
+      *)
     AC_DEFINE(C_TARGETCPU,ARMV8LE)
     AC_MSG_RESULT(ARMv8 Little Endian 64-bit)
     c_targetcpu="arm"
     c_unalignedmemory=yes
+        ;;
+    esac
     ;;
    *)
     AC_DEFINE(C_TARGETCPU,UNKNOWN)
@@ -854,6 +877,9 @@ AM_PATH_ALSA(0.9.0, AC_DEFINE(HAVE_ALSA,1,[Define to 1 to use ALSA for MIDI]) , 
 
 dnl Some stuff for the icon.
 case "$host" in
+    *-*-mingw32ce*)
+       dnl Windows CE: no ncurses (debugger disabled)
+    ;;
     *-*-cygwin* | *-*-mingw32*)
        dnl MinGW puts ncurses headers in a subdir
        ncursescfg=`ncursesw6-config --cflags`
@@ -1338,6 +1364,9 @@ fi
 dnl FEATURE: Whether to use libpcap, and enable ethernet pass-through
 AH_TEMPLATE(C_PCAP,[Define to 1 to enable ethernet pass-through, requires libpcap])
 case "$host" in
+    *-*-mingw32ce*)
+       AC_MSG_WARN([Windows CE: ethernet pass-through (pcap) disabled])
+    ;;
     *-*-cygwin* | *-*-mingw32*)
        CFLAGS="$CFLAGS -I$pwd/vs/pcap"
        CXXFLAGS="$CXXFLAGS -I$pwd/vs/pcap"
@@ -1567,6 +1596,9 @@ dnl If networking is used, add networking libraries last on Windows
 dnl so SDL_net, fluidsynth and libslirp successfully link to them
 if test x$enable_emscripten != xyes; then
 case "$host" in
+    *-*-mingw32ce*)
+       dnl Windows CE: winsock is -lws2 (not enabled yet)
+    ;;
     *-*-cygwin* | *-*-mingw32*)
        if test x$have_slirp = xyes; then
          LIBS="$LIBS -luuid -lole32"
@@ -1578,6 +1610,13 @@ case "$host" in
     ;;
 esac
 fi
+
+dnl LIBRARY USE: Windows CE CRT compatibility layer (src/platform/wince) must come last
+case "$host" in
+    *-*-mingw32ce*)
+       LIBS="$LIBS -lcecompat -lcecoredllx"
+    ;;
+esac
 
 dnl LIBRARY USE: opencow
 case "$host" in

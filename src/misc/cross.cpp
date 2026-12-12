@@ -83,8 +83,12 @@ void ResolvePath(std::string& in) {
     if (resolveopt==2) {autoExpandEnvironmentVariables(in, true);return;}
     char path[300],temp[300],*tempd=temp;
     strcpy(tempd, in.c_str());
+#if !defined(_WIN32_WCE) /* CE: no environment variables */
     if (strchr(tempd, '%')&&ExpandEnvironmentStrings(tempd,path,300))
         tempd=path;
+#else
+    (void)path;
+#endif
     in=std::string(tempd);
 #elif defined(OS2)
     if (resolveopt==3) return;
@@ -101,7 +105,12 @@ void ResolvePath(std::string& in) {
 #if defined(WIN32) && !defined(HX_DOS)
 static std::string W32_ConfDir(bool create) {
     char result[MAX_PATH] = { 0 };
-#if !defined(_WIN32_WINDOWS)
+#if defined(_WIN32_WCE)
+    /* CE: SHGetSpecialFolderPath is wide-only; no CSIDL_LOCAL_APPDATA */
+    wchar_t wresult[MAX_PATH] = { 0 };
+    BOOL r = SHGetSpecialFolderPath(NULL, wresult, CSIDL_APPDATA, create ? 1 : 0);
+    if (r) strncpy(result, ce_w2a(wresult), MAX_PATH - 1);
+#elif !defined(_WIN32_WINDOWS)
     BOOL r = SHGetSpecialFolderPathA(NULL, result, CSIDL_LOCAL_APPDATA, create ? 1 : 0);
     if(!r || result[0] == 0)
         r = SHGetSpecialFolderPathA(NULL, result, CSIDL_APPDATA, create ? 1 : 0);
@@ -436,10 +445,18 @@ bool read_directory_firstw(dir_information* dirp, wchar_t* entry_name, wchar_t* 
 
 	// TODO: offer a config.h option to opt out of Windows widechar functions
 	wcsncpy(entry_name,dirp->search_data.w.cFileName,(MAX_PATH<CROSS_LEN)?MAX_PATH:CROSS_LEN);
+#if defined(_WIN32_WCE)
+	/* CE: no short (8.3) alternate names; empty sname lets DOSBox generate one */
+	if (is_filename_8by3w(dirp->search_data.w.cFileName))
+		wcsncpy(entry_sname,dirp->search_data.w.cFileName,13);
+	else
+		entry_sname[0] = 0;
+#else
 	if (dirp->search_data.w.cAlternateFileName[0] != 0 && is_filename_8by3w(dirp->search_data.w.cFileName))
 		wcsncpy(entry_sname,dirp->search_data.w.cFileName,13);
 	else
 		wcsncpy(entry_sname,dirp->search_data.w.cAlternateFileName,13);
+#endif
 
 	if (dirp->search_data.w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) is_directory = true;
 	else is_directory = false;
@@ -459,10 +476,18 @@ bool read_directory_nextw(dir_information* dirp, wchar_t* entry_name, wchar_t* e
 
     // TODO: offer a config.h option to opt out of Windows widechar functions
 	wcsncpy(entry_name,dirp->search_data.w.cFileName,(MAX_PATH<CROSS_LEN)?MAX_PATH:CROSS_LEN);
+#if defined(_WIN32_WCE)
+	/* CE: no short (8.3) alternate names; empty sname lets DOSBox generate one */
+	if (is_filename_8by3w(dirp->search_data.w.cFileName))
+		wcsncpy(entry_sname,dirp->search_data.w.cFileName,13);
+	else
+		entry_sname[0] = 0;
+#else
 	if (dirp->search_data.w.cAlternateFileName[0] != 0 && is_filename_8by3w(dirp->search_data.w.cFileName))
 		wcsncpy(entry_sname,dirp->search_data.w.cFileName,13);
 	else
 		wcsncpy(entry_sname,dirp->search_data.w.cAlternateFileName,13);
+#endif
 
 	if (dirp->search_data.w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) is_directory = true;
 	else is_directory = false;
@@ -474,6 +499,19 @@ bool read_directory_first(dir_information* dirp, char* entry_name, char* entry_s
     if (!dirp) return false;
     if (dirp->wide) return false;
 
+#if defined(_WIN32_WCE)
+	/* CE: no ANSI find API; use the wide one and convert to the ANSI code page */
+	dirp->handle = FindFirstFileW(ce_a2w(dirp->base_path), &dirp->search_data.w);
+	if (INVALID_HANDLE_VALUE == dirp->handle) {
+		return false;
+	}
+	safe_strncpy(entry_name,ce_w2a(dirp->search_data.w.cFileName),(MAX_PATH<CROSS_LEN)?MAX_PATH:CROSS_LEN);
+	if (is_filename_8by3w(dirp->search_data.w.cFileName))
+		safe_strncpy(entry_sname,entry_name,13);
+	else
+		entry_sname[0] = 0;
+	is_directory = (dirp->search_data.w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
     // TODO: offer a config.h option to opt out of Windows widechar functions
 	dirp->handle = FindFirstFileA(dirp->base_path, &dirp->search_data.a);
 	if (INVALID_HANDLE_VALUE == dirp->handle) {
@@ -486,6 +524,7 @@ bool read_directory_first(dir_information* dirp, char* entry_name, char* entry_s
  
 	if (dirp->search_data.a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) is_directory = true;
 	else is_directory = false;
+#endif
 
 	return true;
 }
@@ -494,6 +533,16 @@ bool read_directory_next(dir_information* dirp, char* entry_name, char* entry_sn
     if (!dirp) return false;
     if (dirp->wide) return false;
 
+#if defined(_WIN32_WCE)
+	int result = FindNextFileW(dirp->handle, &dirp->search_data.w);
+	if (result==0) return false;
+	safe_strncpy(entry_name,ce_w2a(dirp->search_data.w.cFileName),(MAX_PATH<CROSS_LEN)?MAX_PATH:CROSS_LEN);
+	if (is_filename_8by3w(dirp->search_data.w.cFileName))
+		safe_strncpy(entry_sname,entry_name,13);
+	else
+		entry_sname[0] = 0;
+	is_directory = (dirp->search_data.w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
     // TODO: offer a config.h option to opt out of Windows widechar functions
 	int result = FindNextFileA(dirp->handle, &dirp->search_data.a);
 	if (result==0) return false;
@@ -504,6 +553,7 @@ bool read_directory_next(dir_information* dirp, char* entry_name, char* entry_sn
 
 	if (dirp->search_data.a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) is_directory = true;
 	else is_directory = false;
+#endif
 
 	return true;
 }

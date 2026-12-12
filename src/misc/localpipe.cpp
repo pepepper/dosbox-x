@@ -21,7 +21,32 @@
 
 #include <cstdio>
 
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+/* Windows CE: no named pipes and no AF_UNIX sockets.  Every operation fails. */
+
+LocalPipeOpenResult LocalPipe_Open(const std::string &path, bool serverMode, unsigned timeoutMs) {
+	(void)path; (void)serverMode; (void)timeoutMs;
+	LocalPipeOpenResult r;
+	r.error = "local pipes are not supported on Windows CE";
+	return r;
+}
+void LocalPipe_Close(localpipe_t handle) { (void)handle; }
+void LocalPipe_Unlink(const std::string &path) { (void)path; }
+localpipe_t LocalPipe_Listen(const std::string &path, std::string *error) {
+	(void)path;
+	if (error) *error = "local pipes are not supported on Windows CE";
+	return LOCALPIPE_INVALID;
+}
+localpipe_t LocalPipe_TryAccept(localpipe_t listener, bool *listenerConsumed) {
+	(void)listener;
+	if (listenerConsumed) *listenerConsumed = false;
+	return LOCALPIPE_INVALID;
+}
+void LocalPipe_SetNonBlocking(localpipe_t handle) { (void)handle; }
+long LocalPipe_Recv(localpipe_t handle, void *buf, size_t len) { (void)handle; (void)buf; (void)len; return -1; }
+long LocalPipe_Send(localpipe_t handle, const void *buf, size_t len) { (void)handle; (void)buf; (void)len; return -1; }
+
+#elif defined(WIN32)
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

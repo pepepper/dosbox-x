@@ -94,10 +94,18 @@ static bool serial_open_platform(const char* portname, COMPORT* port) {
 		free(cp);
 		return false;
 	}
+#if defined(_WIN32_WCE)
+	/* CE serial devices are named "COM1:" (no \\.\ prefix) */
+	char extended_portname[256];
+	memcpy(extended_portname,portname,len+1);
+	if (len == 0 || extended_portname[len-1] != ':') strcat(extended_portname, ":");
+	cp->porthandle = CreateFileW (ce_a2w(extended_portname),
+#else
 	char extended_portname[256] = "\\\\.\\";
 	memcpy(extended_portname+4,portname,len+1);
 	
 	cp->porthandle = CreateFile (extended_portname,
+#endif
 					   GENERIC_READ | GENERIC_WRITE, 0,
 									  // must be opened with exclusive-access
 	                   NULL,          // no security attributes

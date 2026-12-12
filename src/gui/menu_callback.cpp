@@ -248,9 +248,13 @@ bool drive_mountauto_menu_callback(DOSBoxMenu * const menu,DOSBoxMenu::item * co
 
     if (dos_kernel_disabled) return true;
 
+#if defined(_WIN32_WCE) /* CE: no host drive letters */
+    (void)drive;
+#else
 	char root[4]="A:\\";
 	root[0]=drive+'A';
     MenuMountDrive(drive+'A', root);
+#endif
 #endif
 
     return true;
@@ -2313,7 +2317,7 @@ int GetNumScreen() {
     int numscreen = 1;
 #if defined(C_SDL2)
     numscreen = SDL_GetNumVideoDisplays();
-#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#elif defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     xyp xy={0};
     xy.x=-1;
     xy.y=-1;
@@ -2478,7 +2482,7 @@ bool video_frameskip_common_menu_callback(DOSBoxMenu * const menu,DOSBoxMenu::it
 bool show_console_menu_callback(DOSBoxMenu * const menu,DOSBoxMenu::item * const menuitem) {
     (void)menu;//UNUSED
     (void)menuitem;//UNUSED
-#if !defined(C_EMSCRIPTEN) && defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if !defined(C_EMSCRIPTEN) && defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE) /* CE: no console */
 #if C_DEBUG
     bool DEBUG_IsDebuggerConsoleVisible(void);
     if (DEBUG_IsDebuggerConsoleVisible())
@@ -2511,7 +2515,7 @@ bool show_console_menu_callback(DOSBoxMenu * const menu,DOSBoxMenu::item * const
 bool clear_console_menu_callback(DOSBoxMenu * const menu,DOSBoxMenu::item * const menuitem) {
     (void)menu;//UNUSED
     (void)menuitem;//UNUSED
-#if !defined(C_EMSCRIPTEN) && defined(WIN32) && !defined(HX_DOS)
+#if !defined(C_EMSCRIPTEN) && defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no console */
 #if C_DEBUG
     bool DEBUG_IsDebuggerConsoleVisible(void);
     if (DEBUG_IsDebuggerConsoleVisible())
@@ -3151,7 +3155,9 @@ bool help_open_url_callback(DOSBoxMenu * const menu, DOSBoxMenu::item * const me
     else if (menuitem->get_name() == "help_issue")
         url="https://github.com/joncampbell123/dosbox-x/issues";
     if (url.size()) {
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+      ce_ShellExecuteA("open", url.c_str(), NULL, SW_SHOWNORMAL);
+#elif defined(WIN32)
       ShellExecute(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
 #elif defined(OS2)
       char str[CCHMAXPATH];

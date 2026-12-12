@@ -177,7 +177,9 @@ void runRescan(const char *str), DOSBox_SetSysMenu(void);
 int toSetCodePage(DOS_Shell *shell, int newCP, int opt);
 #endif
 
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+void MountAllDrives(bool quiet) { (void)quiet; } /* CE: no drive letters to automount */
+#elif defined(WIN32)
 void MountAllDrives(bool quiet) {
     char str[100];
     uint16_t n = 0;
@@ -1222,11 +1224,20 @@ void DOS_Shell::Prepare(void) {
 # if defined(WIN32)
 			char buffer[128];
 # endif
+# if defined(_WIN32_WCE)
+			wchar_t wbuffer[128];
+# endif
 			if (IS_PC98_ARCH || IS_JEGA_ARCH)
 				countryNo = 81;
 			else if (IS_DOSV)
 				countryNo = IS_PDOSV?86:(IS_TDOSV?886:(IS_KDOSV?82:81));
-# if defined(WIN32)
+# if defined(_WIN32_WCE)
+			else if (GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICOUNTRY, wbuffer, 128)) {
+				countryNo = uint16_t(wcstol(wbuffer, NULL, 10));
+				(void)buffer;
+				DOS_SetCountry(countryNo);
+			}
+# elif defined(WIN32)
 			else if (GetLocaleInfo(LOCALE_USER_DEFAULT, LOCALE_ICOUNTRY, buffer, 128)) {
 				countryNo = uint16_t(atoi(buffer));
 				DOS_SetCountry(countryNo);

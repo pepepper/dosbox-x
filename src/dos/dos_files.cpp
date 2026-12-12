@@ -817,7 +817,7 @@ bool DOS_ReadFile(uint16_t entry,uint8_t * data,uint16_t * amount,bool fcb) {
 
 //#if defined(WIN32) && !(defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
 #if defined(WIN32)
-#if !defined(OSFREE) && !defined(HX_DOS)
+#if !defined(OSFREE) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: dos_network2.h is not available */
     if(Network_IsActiveResource(entry))
         return Network_ReadFile(entry, data, amount);
 #endif

@@ -69,6 +69,12 @@ static Sint32 wce_rel_date(void)
 /* Return time in ms relative to when SDL was started */
 Uint32 SDL_GetTicks()
 {
+#if defined(_WIN32_WCE) && !defined(SDL_WINCE_TICKS_RTC_RESYNC)
+  /* DOSBox-X CE port: GetTickCount only. The resync below reads the RTC (GetSystemTime) on every
+     call; on the Sharp Brain that sometimes blocks in the kernel for 30-60 ms, which stalled the
+     emulator twice a second and made cycles=max fall back. */
+  return (Uint32)(GetTickCount() - (DWORD)start_ticks);
+#endif
   Sint32 offset=wce_rel_date()-wce_rel_ticks();
   if((offset < -1000) || (offset > 1000))
   {
@@ -94,7 +100,10 @@ void SDL_StartTicks(void)
 
 static UINT WIN_timer;
 
-#if ( _WIN32_WCE <= 420 )
+/* DOSBox-X CE port: use the plain thread timer, not mmtimer (timeBeginPeriod/timeSetEvent run in a
+   kernel-side high-priority thread; suspected of resetting the Sharp Brain). Define
+   SDL_WINCE_USE_MMTIMER to get the mmtimer version back. */
+#if ( _WIN32_WCE <= 420 ) || !defined(SDL_WINCE_USE_MMTIMER)
 
 static HANDLE timersThread = 0;
 static HANDLE timersQuitEvent = 0;

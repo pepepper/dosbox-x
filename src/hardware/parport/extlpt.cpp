@@ -115,7 +115,16 @@ static const unsigned FRAME_IO_TIMEOUT_MS = 2000;
 // Pipe / AF_UNIX transport. Connection setup is the shared LocalPipe_Open();
 // only the bounded per-frame I/O policy differs per platform.
 
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+
+/* Windows CE: no named pipes / AF_UNIX sockets */
+LPTTransport *CreatePipeTransport(int portnr, const std::string &path, bool serverMode) {
+	(void)path; (void)serverMode;
+	LOG_MSG("parallel%d: extlpt pipe transport is not supported on Windows CE.", portnr + 1);
+	return nullptr;
+}
+
+#elif defined(WIN32)
 
 namespace {
 class PipeTransportWin : public LPTTransport {

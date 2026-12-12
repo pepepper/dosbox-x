@@ -975,7 +975,17 @@ Bitu PAGING_GetDirBase(void) {
 	return paging.cr3;
 }
 
+#if defined(PAGING_LAZY_TLB)
+PageHandler * paging_tlb_init_handler = &init_page_handler;
+#endif
+
 void PAGING_InitTLB(void) {
+#if defined(PAGING_LAZY_TLB)
+	/* the first call (startup) finds the .bss arrays all zero = initial state; do not touch them */
+	static bool first_init = true;
+	if (first_init) first_init = false;
+	else
+#endif
 	for (Bitu i=0;i<TLB_SIZE;i++) {
 		paging.tlb.read[i]=nullptr;
 		paging.tlb.write[i]=nullptr;

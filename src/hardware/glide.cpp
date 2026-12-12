@@ -40,6 +40,13 @@ using namespace std;
 #if defined (WIN32)
 #include <windows.h>
 #include <Shlwapi.h>
+#if defined(_WIN32_WCE) /* CE: wide LoadLibrary, ANSI GetProcAddressA */
+# define GLIDE_LoadLibrary(n) LoadLibraryW(ce_a2w(n))
+# define GLIDE_GetProcAddress(h,n) GetProcAddressA(h,n)
+#else
+# define GLIDE_LoadLibrary(n) LoadLibrary(n)
+# define GLIDE_GetProcAddress(h,n) GetProcAddress(h,n)
+#endif
 
 #ifdef _MSC_VER
 #pragma comment( lib, "Shlwapi" )
@@ -352,7 +359,7 @@ public:
 
 	// Load glide2x.dll
 #if defined(WIN32)
-	hdll = LoadLibrary("glide2x.dll");
+	hdll = GLIDE_LoadLibrary("glide2x.dll");
 #elif defined(MACOSX)
 	hdll = dlopen("libglide2x.dylib", RTLD_NOW);
 #else
@@ -395,7 +402,7 @@ public:
 	    ostringstream temp;
 	    // Add function decoration
 	    temp << "_" << grTable[i].name << "@" << (Bitu)grTable[i].parms;
-	    fn_pt[i] = (void*)(GetProcAddress(hdll, temp.str().c_str()));
+	    fn_pt[i] = (void*)(GLIDE_GetProcAddress(hdll, temp.str().c_str()));
 #else
 	    fn_pt[i] = (void*)(dlsym(hdll, grTable[i].name));
 #endif
@@ -482,7 +489,7 @@ void GLIDE_ResetScreen(bool update)
 #ifdef WIN32
 	// dgVoodoo needs a little help :)
 	// Most other wrappers render fullscreen by default
-	  (GetProcAddress(hdll, "DispatchDosNT") != NULL) ||
+	  (GLIDE_GetProcAddress(hdll, "DispatchDosNT") != NULL) ||
 #endif
 	// and resize when mapper and/or GUI finish
 	  update)) {
@@ -547,13 +554,13 @@ static void grSplash(void)
 {
 #ifdef WIN32
     FxU32 screenWidth = glide.width, screenHeight = glide.height;
-    HINSTANCE dll = LoadLibrary("3dfxSpl2.dll");
+    HINSTANCE dll = GLIDE_LoadLibrary("3dfxSpl2.dll");
     if(dll == NULL) {
 	return;
     }
 
-    pfxSplashInit fxSplashInit = (pfxSplashInit)GetProcAddress(dll, "_fxSplashInit@24");
-    pfxSplash fxSplash = (pfxSplash)GetProcAddress(dll, "_fxSplash@20");
+    pfxSplashInit fxSplashInit = (pfxSplashInit)GLIDE_GetProcAddress(dll, "_fxSplashInit@24");
+    pfxSplash fxSplash = (pfxSplash)GLIDE_GetProcAddress(dll, "_fxSplash@20");
 
     if((fxSplashInit == NULL) || (fxSplash == NULL)) {
 	FreeLibrary(dll);

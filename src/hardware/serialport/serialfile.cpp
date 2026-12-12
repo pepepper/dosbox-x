@@ -86,7 +86,11 @@ void CSerialFile::doAction() {
             para=action.substr(pos+1)+" "+filename;
             action=action.substr(0, pos);
         }
+#if defined(_WIN32_WCE)
+        fail=!ce_ShellExecuteA("open", action.c_str(), para.c_str(), shellhide?SW_HIDE:SW_SHOWNORMAL);
+#else
         fail=(INT_PTR)ShellExecute(NULL, "open", action.c_str(), para.c_str(), NULL, shellhide?SW_HIDE:SW_NORMAL)<=32;
+#endif
 #else
         fail=system((action+" "+filename).c_str())!=0;
 #endif
@@ -107,7 +111,11 @@ void CSerialFile::doAction() {
                 para=action.substr(pos+1)+" "+filename;
                 action=action.substr(0, pos);
             }
-            fail=(INT_PTR)ShellExecute(NULL, "open", action.c_str(), para.c_str(), NULL, shellhide?SW_HIDE:SW_NORMAL)<=32;
+    #if defined(_WIN32_WCE)
+        fail=!ce_ShellExecuteA("open", action.c_str(), para.c_str(), shellhide?SW_HIDE:SW_SHOWNORMAL);
+#else
+        fail=(INT_PTR)ShellExecute(NULL, "open", action.c_str(), para.c_str(), NULL, shellhide?SW_HIDE:SW_NORMAL)<=32;
+#endif
 #else
             fail=system((action+" "+filename).c_str())!=0;
 #endif

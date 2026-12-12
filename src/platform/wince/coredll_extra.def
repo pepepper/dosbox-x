@@ -1,0 +1,14 @@
+; Exports of the device coredll.dll that cegcc's libcoredll.a lacks.
+; Verify every name against tools/coredll_ords.json before adding.
+LIBRARY COREDLL.dll
+EXPORTS
+LockFileEx
+UnlockFileEx
+strnlen
+wcsnlen
+AddVectoredExceptionHandler
+OpenThread
+DebugActiveProcessStop
+FindFirstStore
+FindNextStore
+FindCloseStore

@@ -25,7 +25,14 @@
 
 #ifndef PHYSFS_PLATFORM_WINRT
 #include <userenv.h>
+#if defined(_WIN32_WCE) && !defined(UNICODE)
+/* CE shlobj.h only declares the W interfaces; select them */
+#define UNICODE 1
 #include <shlobj.h>
+#undef UNICODE
+#else
+#include <shlobj.h>
+#endif
 #endif
 
 #if !defined(PHYSFS_NO_CDROM_SUPPORT)
@@ -525,7 +532,7 @@ char *__PHYSFS_platformCalcPrefDir(const char *org, const char *app)
     size_t len = 0;
     char *retval = NULL;
 
-    #if !defined(_WIN32_WINDOWS)
+    #if !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE) /* CE: use the exe directory */
     if (!SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA | CSIDL_FLAG_CREATE,
                                    NULL, 0, path)))
         BAIL(PHYSFS_ERR_OS_ERROR, NULL);
@@ -559,6 +566,9 @@ char *__PHYSFS_platformCalcUserDir(void)
 {
 #ifdef PHYSFS_PLATFORM_WINRT
     return calcDirAppendSep((const WCHAR *) __PHYSFS_winrtCalcPrefDir());
+#elif defined(_WIN32_WCE)
+    /* CE: no userenv.dll / user profiles */
+    BAIL(PHYSFS_ERR_UNSUPPORTED, NULL);
 #else
     typedef BOOL (WINAPI *fnGetUserProfDirW)(HANDLE, LPWSTR, LPDWORD);
     fnGetUserProfDirW pGetDir = NULL;
@@ -930,11 +940,22 @@ static PHYSFS_sint64 FileTimeToPhysfsTime(const FILETIME *ft)
     struct tm tm;
     BOOL rc;
 
+#if defined(_WIN32_WCE)
+    /* CE: no SystemTimeToTzSpecificLocalTime; convert via FileTimeToLocalFileTime */
+    {
+        FILETIME ft_local;
+        (void)st_utc; (void)tzi; (void)tzid;
+        BAIL_IF(!FileTimeToLocalFileTime(ft, &ft_local), errcodeFromWinApi(), -1);
+        rc = FileTimeToSystemTime(&ft_local, &st_localtz);
+        BAIL_IF(!rc, errcodeFromWinApi(), -1);
+    }
+#else
     BAIL_IF(!FileTimeToSystemTime(ft, &st_utc), errcodeFromWinApi(), -1);
     tzid = GetTimeZoneInformation(&tzi);
     BAIL_IF(tzid == TIME_ZONE_ID_INVALID, errcodeFromWinApi(), -1);
     rc = SystemTimeToTzSpecificLocalTime(&tzi, &st_utc, &st_localtz);
     BAIL_IF(!rc, errcodeFromWinApi(), -1);
+#endif
 
     /* Convert to a format that mktime() can grok... */
     tm.tm_sec = st_localtz.wSecond;
@@ -974,7 +995,11 @@ static int isSymlink(const WCHAR *wpath, const DWORD attr)
         return 0;  /* ...maybe the file just vanished...? */
 
     FindClose(h);
+#if defined(_WIN32_WCE)
+    return 0; /* CE: no reparse points / symlinks */
+#else
     return (w32dw.dwReserved0 == PHYSFS_IO_REPARSE_TAG_SYMLINK);
+#endif
 } /* isSymlink */
 
 

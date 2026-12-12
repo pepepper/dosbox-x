@@ -765,7 +765,9 @@ private:
 			config_path = Cross::GetPlatformConfigDir();
 			struct stat info;
 			if (!stat(config_path.c_str(), &info) || !(info.st_mode & S_IFDIR)) {
-#ifdef WIN32
+#if defined(_WIN32_WCE)
+				CreateDirectoryW(ce_a2w(config_path.c_str()), NULL);
+#elif defined(WIN32)
 				CreateDirectory(config_path.c_str(), NULL);
 #else
 				mkdir(config_path.c_str(), 0755);
@@ -996,7 +998,7 @@ void ApplySetting(std::string pvar, std::string inputline, bool quiet) {
                     RECT rect;
                     MONITORINFO info;
                     GetWindowRect(GetHWND(), &rect);
-#if !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE) /* CE: single display */
                     if (GetDisplayNumber()>0) {
                         xyp xy={0};
                         xy.x=-1;

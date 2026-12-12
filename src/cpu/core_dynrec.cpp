@@ -172,7 +172,7 @@ static struct {
  * Windows RT 8.x only runs ARMv7 Thumb-2 code, which we don't have a backend for
  * Attempting to use dynarec on RT will result in an instant crash. 
  * So we need to detect the Windows version before enabling dynarec. */
-#if defined(WIN32) && defined(_M_ARM)
+#if defined(WIN32) && defined(_M_ARM) && !defined(_WIN32_WCE) /* CE's GCC also defines _M_ARM; this is about Windows RT/10 */
 bool IsWin10OrGreater() {
     HMODULE handle = GetModuleHandleW(L"ntdll.dll");
     if (handle) {
@@ -233,7 +233,7 @@ Bits CPU_Core_Dynrec_Run(void) {
     if (CPU_Cycles <= 0)
 	    return CBRET_NONE;
 
-#if defined(WIN32) && defined(_M_ARM)
+#if defined(WIN32) && defined(_M_ARM) && !defined(_WIN32_WCE) /* CE's GCC also defines _M_ARM; this is about Windows RT/10 */
     if (!is_win10) {
         if (winrt_warning) {
             LOG_MSG("Dynamic core warning: Windows RT 8.x requires ARMv7 Thumb-2 dynarec core, which is not supported yet.");
@@ -426,7 +426,7 @@ Bits CPU_Core_Dynrec_Trap_Run(void) {
 }
 
 void CPU_Core_Dynrec_Init(void) {
-#if defined(WIN32) && defined(_M_ARM)
+#if defined(WIN32) && defined(_M_ARM) && !defined(_WIN32_WCE) /* CE's GCC also defines _M_ARM; this is about Windows RT/10 */
     is_win10 = IsWin10OrGreater();
 #endif
 }

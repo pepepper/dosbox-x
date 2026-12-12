@@ -1028,11 +1028,17 @@ bool GetWindowsFont(Bitu code, uint8_t *buff, int width, int height)
 		GetTextMetrics(hdc, &tm);
 		GLYPHMETRICS gm;
 		CONST MAT2 mat = { {0,1},{0,0},{0,0},{0,1} };
+#if defined(_WIN32_WCE) /* CE: no GetGlyphOutline; host font glyphs unavailable */
+		long size = 0; (void)mat; (void)code;
+#else
 		long size = GetGlyphOutline(hdc, code, GGO_BITMAP, &gm, 0, NULL, &mat);
+#endif
 		if(size > 0) {
 			char *fontbuff = new char[size];
 			memset(fontbuff, 0, size);
+#if !defined(_WIN32_WCE)
 			GetGlyphOutline(hdc, code, GGO_BITMAP, &gm, size, fontbuff, &mat);
+#endif
 
 			Bitu off_y = tm.tmAscent - gm.gmptGlyphOrigin.y;
 			Bitu pos = off_y;
@@ -1469,7 +1475,12 @@ void InitFontHandle()
 		lf.lfClipPrecision = CLIP_DEFAULT_PRECIS;
 		lf.lfQuality = DEFAULT_QUALITY;
 		lf.lfPitchAndFamily = FIXED_PITCH;
+#if defined(_WIN32_WCE)
+		wcsncpy(lf.lfFaceName, ce_a2w(jfont_name), LF_FACESIZE - 1);
+		lf.lfFaceName[LF_FACESIZE - 1] = 0;
+#else
 		strcpy(lf.lfFaceName, jfont_name);
+#endif
 		jfont_16 = CreateFontIndirect(&lf);
 		lf.lfHeight = 14;
 		jfont_14 = CreateFontIndirect(&lf);

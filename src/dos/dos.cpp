@@ -875,7 +875,7 @@ const char * TranslateHostPath(const char * arg, bool next = false) {
     return result;
 }
 
-#if defined (WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined (WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
 intptr_t hret=0;
 void EndRunProcess() {
     if(hret) {
@@ -2480,7 +2480,7 @@ static Bitu DOS_21Handler(void) {
                 result_errorcode = 0;
             }
             if (DOS_BreakINT23InProgress) throw int(9000); /* HACK: Ick */
-#if defined (WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined (WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
             if (winautorun&&reqwin&&*appname&&!control->SecureMode())
                 HostAppRun();
             reqwin=false;
@@ -2737,7 +2737,10 @@ static Bitu DOS_21Handler(void) {
                 }
             }
             if (net) {	// Get machine name
-#if defined(WIN32)
+#if defined(_WIN32_WCE)
+                strcpy(name1, "WINCE");	// CE has no GetComputerName
+                if (true)
+#elif defined(WIN32)
                 DWORD size = DOSNAMEBUF;
                 GetComputerName(name1, &size);
                 if (size)
@@ -2865,9 +2868,15 @@ static Bitu DOS_21Handler(void) {
 #if defined(WIN32)
 							else
                             {
+#if defined(_WIN32_WCE)
+                                wchar_t buffer[128];
+                                if (GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICOUNTRY, buffer, 128)) {
+								countryNo = uint16_t(wcstol(buffer, NULL, 10));
+#else
                                 char buffer[128];
                                 if (GetLocaleInfo(LOCALE_USER_DEFAULT, LOCALE_ICOUNTRY, buffer, 128)) {
 								countryNo = uint16_t(atoi(buffer));
+#endif
 								DOS_SetCountry(countryNo);
                                 }
 							}
@@ -5044,11 +5053,13 @@ public:
 	~DOS(){
 		infix=-1;
 #if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if !defined(_WIN32_WCE) /* CE: no host program execution */
 		if (startwait) {
 			void EndStartProcess();
 			EndStartProcess();
 			EndRunProcess();
 		}
+#endif
 		force_conversion=true;
 #endif
 #if defined(WIN32) && !defined(HX_DOS)

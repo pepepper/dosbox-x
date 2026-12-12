@@ -75,7 +75,12 @@ inline uint16_t	Network_ToDosError(DWORD dwLastError)
 			dwMode|=PIPE_READMODE_MESSAGE;
 	else	dwMode|=PIPE_READMODE_BYTE;
 
+#if defined(_WIN32_WCE) /* CE: no named pipes */
+	(void)hNamedPipe;
+	if(false)
+#else
 	if(SetNamedPipeHandleState(hNamedPipe,&dwMode,NULL,NULL))
+#endif
 			errorcode=0;
 	else	errorcode=Network_ToDosError(GetLastError());
 
@@ -93,8 +98,14 @@ inline uint16_t	Network_ToDosError(DWORD dwLastError)
 	HANDLE	hNamedPipe=(HANDLE)_get_osfhandle(ifd);
 
 	DWORD	BytesRead,TotalBytesAvail,BytesLeftThisMessage;
+#if defined(_WIN32_WCE) /* CE: no named pipes */
+	(void)hNamedPipe; (void)lpBuffer; (void)nBufferSize;
+	BytesRead=TotalBytesAvail=BytesLeftThisMessage=0;
+	if(false)
+#else
 	if(PeekNamedPipe(hNamedPipe,lpBuffer,nBufferSize,
 						&BytesRead,&TotalBytesAvail,&BytesLeftThisMessage))
+#endif
 	{
 		cxRead=(uint16_t)BytesRead;
 		siLeft=(uint16_t)TotalBytesAvail;
@@ -118,10 +129,16 @@ inline uint16_t	Network_ToDosError(DWORD dwLastError)
 
 	DWORD	BytesRead;
 
+#if defined(_WIN32_WCE) /* CE: no named pipes */
+	(void)hNamedPipe; (void)lpInBuffer; (void)nInBufferSize; (void)lpOutBuffer; (void)nOutBufferSize;
+	BytesRead=0;
+	if(false)
+#else
 	if(TransactNamedPipe(hNamedPipe,
 					lpInBuffer,nInBufferSize,				
 					lpOutBuffer,nOutBufferSize,
 					&BytesRead,NULL))
+#endif
 	{
 		cxRead=(uint16_t)BytesRead;
 		errorcode=0;

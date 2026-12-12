@@ -677,7 +677,7 @@ static void DIB_ResizeWindow(_THIS, int width, int height, int prev_width, int p
 HMENU DIB_SurfaceMenu = NULL;
 
 void SDL1_hax_SetMenu(HMENU menu) {
-#ifndef SDL_WIN32_HX_DOS
+#if !defined(SDL_WIN32_HX_DOS) && !defined(_WIN32_WCE) /* CE: no SetMenu */
 	if (menu == DIB_SurfaceMenu)
 		return;
 
@@ -969,11 +969,13 @@ SDL_Surface *DIB_SetVideoMode(_THIS, SDL_Surface *current,
 	if ( !SDL_windowid )
 		SetWindowLong(ParentWindowHWND, GWL_STYLE, style);
 
+#ifndef _WIN32_WCE /* CE: no SetMenu */
 	/* show/hide menu according to fullscreen */
 	if ((current->flags & SDL_FULLSCREEN) == SDL_FULLSCREEN)
 		SetMenu(ParentWindowHWND, NULL);
 	else
 		SetMenu(ParentWindowHWND, DIB_SurfaceMenu);
+#endif
 #endif
 
 	/* Delete the old bitmap if necessary */

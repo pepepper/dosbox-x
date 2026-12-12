@@ -75,7 +75,9 @@ endif
 endif
 
 if !EMSCRIPTEN
+if !WINCE
 dosbox_x_LDADD += libs/fluidsynth/libfluidsynth.a
+endif
 endif
 
 if DUKTAPE

@@ -17,7 +17,7 @@
  */
 
 
-#if defined (WIN32)
+#if defined (WIN32) && !defined(_WIN32_WCE)
 
 // *****************************************************************
 // Windows IOCTL functions (not suitable for 95/98/Me)

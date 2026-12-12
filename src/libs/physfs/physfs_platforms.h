@@ -18,7 +18,10 @@
 #elif ((defined __BEOS__) || (defined __beos__))
 #  error BeOS support was dropped since PhysicsFS 2.1. Sorry. Try Haiku!
 #elif (defined _WIN32_WCE) || (defined _WIN64_WCE)
-#  error PocketPC support was dropped since PhysicsFS 2.1. Sorry. Try WinRT!
+/* DOSBox-X Windows CE port: use the Win32 (wide-char) backend without CD-ROM
+   support, plus the CE shims in src/platform/wince. */
+#  define PHYSFS_PLATFORM_WINDOWS 1
+#  define PHYSFS_NO_CDROM_SUPPORT 1
 #elif (defined(_MSC_VER) && (_MSC_VER >= 1700) && !_USING_V110_SDK71_)	/* _MSC_VER==1700 for MSVC 2012 */
 #  include <winapifamily.h>
 #  define PHYSFS_PLATFORM_WINDOWS 1

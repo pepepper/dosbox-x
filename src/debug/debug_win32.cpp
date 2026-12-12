@@ -16,7 +16,7 @@
  *  51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no console */
 
 #include <windows.h>
 #include <stdio.h>

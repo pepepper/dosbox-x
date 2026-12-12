@@ -438,7 +438,7 @@ private:
 	static int           refCount;
 };
 
-#if defined (WIN32)	/* Win 32 */
+#if defined (WIN32) && !defined(_WIN32_WCE)	/* Win 32 (not CE: no ASPI/IOCTL CD-ROM access) */
 
 #define WIN32_LEAN_AND_MEAN		// Exclude rarely-used stuff from Windows headers
 

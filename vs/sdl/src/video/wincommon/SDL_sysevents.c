@@ -494,11 +494,8 @@ LRESULT CALLBACK WinMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 				} else {
 					x = (Sint16)LOWORD(lParam);
 					y = (Sint16)HIWORD(lParam);
-#ifdef _WIN32_WCE
-					if (SDL_VideoSurface)
-						GapiTransform(this->hidden->userOrientation,
-this->hidden->hiresFix, &x, &y);
-#endif
+/* _WIN32_WCE: GAPI coordinate transform is done in windib (SDL_dibevents.c);
+   the GAPI video driver is not used on CE 6. */
 				}
 				posted = SDL_PrivateMouseButton(
 							state, button, x, y);
@@ -587,8 +584,12 @@ this->hidden->hiresFix, &x, &y);
          		AdjustWindowRect(
 				&size,
 				style,
+#ifdef _WIN32_WCE
+				FALSE); /* CE: menu bars are not supported */
+#else
             			style & WS_CHILDWINDOW ? FALSE
 						       : GetMenu(hwnd) != NULL);
+#endif
 
 			width = size.right - size.left;
 			height = size.bottom - size.top;

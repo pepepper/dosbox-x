@@ -61,6 +61,14 @@ static inline Bitu MEMMASK_Combine(const Bitu a,const Bitu b) {
 #define XMS_START		(0x110)
 #define TLB_SIZE		(1024*1024)
 
+/* Windows CE: the full TLB (20MB) does not fit in RAM if every entry is touched. The static
+   arrays are in .bss, which CE backs only when touched (VirtualAlloc MEM_COMMIT takes the RAM up front
+   and MEM_AUTO_COMMIT is refused), so a zero handler stands for init_page_handler and
+   PAGING_InitTLB does not write the entries at startup. */
+#if defined(_WIN32_WCE)
+#define PAGING_LAZY_TLB 1
+#endif
+
 #define PFLAG_READABLE		0x1u
 #define PFLAG_WRITEABLE		0x2u
 #define PFLAG_HASROM		0x4u
@@ -410,12 +418,24 @@ static INLINE HostPt get_tlb_read(const LinearPt address) {
 static INLINE HostPt get_tlb_write(const LinearPt address) {
 	return paging.tlb.write[address>>12];
 }
+#if defined(PAGING_LAZY_TLB)
+extern PageHandler * paging_tlb_init_handler;
+static INLINE PageHandler* get_tlb_readhandler(const LinearPt address) {
+	PageHandler * const h = paging.tlb.readhandler[address>>12];
+	return h ? h : paging_tlb_init_handler;
+}
+static INLINE PageHandler* get_tlb_writehandler(const LinearPt address) {
+	PageHandler * const h = paging.tlb.writehandler[address>>12];
+	return h ? h : paging_tlb_init_handler;
+}
+#else
 static INLINE PageHandler* get_tlb_readhandler(const LinearPt address) {
 	return paging.tlb.readhandler[address>>12];
 }
 static INLINE PageHandler* get_tlb_writehandler(const LinearPt address) {
 	return paging.tlb.writehandler[address>>12];
 }
+#endif
 
 /* Use these helper functions to access linear addresses in readX/writeX functions */
 /* NTS: 12-bit shift 32-bit constant, upper bits get shifted out, therefore no need to bitmask */

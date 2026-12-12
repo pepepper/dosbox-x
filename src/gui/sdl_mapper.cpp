@@ -5135,7 +5135,7 @@ void BIND_MappingEvents(void) {
                     char nm[256];
 
                     nm[0] = 0;
-#if !defined(HX_DOS) /* I assume HX DOS doesn't bother with keyboard scancode names */
+#if !defined(HX_DOS) && !defined(_WIN32_WCE) /* I assume HX DOS doesn't bother with keyboard scancode names (CE: no GetKeyNameText) */
 					GetKeyNameText((s.scancode ? s.scancode : event.key.keysym.scancode) << 16, nm, sizeof(nm)-1);
 #endif
 
@@ -5495,7 +5495,7 @@ void MAPPER_RunInternal() {
     }
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     WindowsTaskbarResetPreviewRegion();
 #endif
 
@@ -5556,7 +5556,7 @@ void MAPPER_RunInternal() {
     DOSBox_RefreshMenu();
     CenterWindow();
     if(!menu_gui) GFX_RestoreMode();
-#if defined(__WIN32__) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(__WIN32__) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE) /* CE: no SendInput */
     if(GetAsyncKeyState(0x11)) {
         INPUT ip;
 
@@ -5576,7 +5576,7 @@ void MAPPER_RunInternal() {
     }
 #endif
 
-#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WINDOWS) && !defined(_WIN32_WCE)
     WindowsTaskbarUpdatePreviewRegion();
 #endif
 

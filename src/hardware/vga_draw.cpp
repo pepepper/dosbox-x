@@ -22,7 +22,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "dosbox.h"
-#if defined (WIN32)
+#if defined (WIN32) && !defined(_WIN32_WCE)
 #include <d3d9.h>
 #endif
 #include "logging.h"

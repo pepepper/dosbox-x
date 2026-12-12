@@ -2228,7 +2228,7 @@ void ToggleMenu(bool pressed) {
     DOSBox_SetSysMenu();
 }
 
-#if !defined(WIN32) || defined(HX_DOS)
+#if !defined(WIN32) || defined(HX_DOS) || defined(_WIN32_WCE)
 int Reflect_Menu(void) {
     return 0;
 }
@@ -2242,7 +2242,7 @@ void DOSBox_CheckOS(int &id, int &major, int &minor) {
 #endif
 
 void MSG_WM_COMMAND_handle(SDL_SysWMmsg &Message) {
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no native menus/shell dialogs */
     bool MAPPER_IsRunning(void);
     bool GUI_IsRunning(void);
 
@@ -2298,7 +2298,7 @@ void MSG_WM_COMMAND_handle(SDL_SysWMmsg &Message) {
 }
 
 void DOSBox_SetSysMenu(void) {
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no native menus/shell dialogs */
     MENUITEMINFOW mii;
     HMENU sysmenu;
 
@@ -2430,7 +2430,7 @@ void DOSBox_SetSysMenu(void) {
     }
 #endif
 }
-#if defined(WIN32) && !defined(HX_DOS)
+#if defined(WIN32) && !defined(HX_DOS) && !defined(_WIN32_WCE) /* CE: no native menus/shell dialogs */
 #include <shlobj.h>
 
 void GetDefaultSize(void) {

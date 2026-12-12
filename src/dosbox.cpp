@@ -131,7 +131,7 @@ void ApplyPreventCap(void) {
 #if defined(MACOSX)
     MacOSEnableWindowCapture(preventcap == PREVCAP_NONE);
 #endif
-#ifdef WIN32
+#if defined(WIN32) && !defined(_WIN32_WCE) /* CE: no display affinity */
 	HMODULE usr = (HMODULE)GetModuleHandle("USER32.DLL");
 	if (usr) {
 		BOOL (WINAPI *__GetWindowDisplayAffinity)(HWND hWnd,DWORD *pdwAffinity) =
