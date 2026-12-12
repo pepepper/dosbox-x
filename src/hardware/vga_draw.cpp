@@ -1157,7 +1157,9 @@ static uint8_t * VGA_Draw_Xlat32_Linear_Line(Bitu vidstart, Bitu /*line*/) {
 }
 
 template <const unsigned int card,typename templine_type_t> static inline templine_type_t EGA_Planar_Common_Block_xlat(const uint8_t t) {
-    if (card == MCH_VGA)
+    if (card == MCH_VGA && sizeof(templine_type_t) == 1)
+        return (templine_type_t)t; /* 8bpp: the attribute index; the render palette has its colour (VGA_DAC_SendColor) */
+    else if (card == MCH_VGA)
         return vga.dac.xlat32[t];
     else if (card == MCH_EGA)
         return vga.attr.palette[t&vga.attr.color_plane_enable];
@@ -1325,6 +1327,12 @@ static uint8_t * VGA_Draw_VGA_Planar_Xlat8_LineOddEven(Bitu vidstart, Bitu line)
 static uint8_t * VGA_Draw_VGA_Planar_Xlat32_Line(Bitu vidstart, Bitu line) {
     return EGA_Planar_Common_Line<MCH_VGA,uint32_t>(TempLine,vidstart,line);
 }
+
+#if defined(_WIN32_WCE)
+static uint8_t * CE_VGA_Draw_VGA_Planar_Xlat8_Line(Bitu vidstart, Bitu line) {
+    return EGA_Planar_Common_Line<MCH_VGA,uint8_t>(TempLine,vidstart,line);
+}
+#endif
 
 static void VGA_RawDraw_VGA_Planar_Xlat32_Line(uint8_t *dst,Bitu vidstart, Bitu line) {
 	EGA_Planar_Common_Line<MCH_RAW_SNAPSHOT,uint8_t>(dst,vidstart,line);
@@ -3071,6 +3079,70 @@ static uint8_t* VGA_TEXT_Xlat32_Draw_Line(Bitu vidstart, Bitu line) {
     return EGAVGA_TEXT_Combined_Draw_Line<MCH_VGA,uint32_t>(TempLine,vidstart,line);
 }
 
+#if defined(_WIN32_WCE)
+/* CE: VGA text as 8bpp palette indices. A quarter of the memory traffic of Xlat32 for the line
+ * itself, the render cache compare and the cache copy; the scaler turns changed lines into 16bpp. */
+/* 4 pixels of a font nibble as byte masks (the leftmost pixel, bit 3, is the lowest byte) */
+static const uint32_t ce_text_exp4[16] = {
+    0x00000000u, 0xFF000000u, 0x00FF0000u, 0xFFFF0000u, 0x0000FF00u, 0xFF00FF00u, 0x00FFFF00u, 0xFFFFFF00u,
+    0x000000FFu, 0xFF0000FFu, 0x00FF00FFu, 0xFFFF00FFu, 0x0000FFFFu, 0xFF00FFFFu, 0x00FFFFFFu, 0xFFFFFFFFu };
+static uint8_t* VGA_TEXT_Xlat8_Draw_Line(Bitu vidstart, Bitu line) {
+    /* DBCS/JEGA text goes through the generic code */
+    if (isJEGAEnabled() || isDBCSCP())
+        return EGAVGA_TEXT_Combined_Draw_Line<MCH_VGA,uint8_t>(TempLine,vidstart,line);
+
+    /* same as the SBCS case of EGAVGA_TEXT_Combined_Draw_Line, with the state in locals (stores
+     * through uint8_t* alias everything, so the generic code reloads vga.* for every pixel) and 4
+     * pixels per table lookup */
+    if (vga.crtc.maximum_scan_line & 0x80) line >>= 1u;
+    const uint8_t *vram = vga.draw.linear_base + (((line & vga.tandy.line_mask) << (2+vga.tandy.line_shift)) & vga.draw.linear_mask);
+    const Bitu vidmask = vga.tandy.line_mask ? ((vga.tandy.addr_mask << 2) | 3) : vga.draw.linear_mask;
+    const Bitu skip = 4u << vga.config.addr_shift;
+    uint8_t *draw = TempLine + 16 - vga.draw.panning;
+    Bitu lvida = vidstart << 2u;
+    Bitu blocks = vga.draw.blocks;
+    if (vga.draw.panning) blocks++;
+    const bool blinking = vga.draw.blinking, blink = vga.draw.blink, dot9 = vga.draw.char9dot;
+    const bool ext9 = (vga.attr.mode_control & 0x04) != 0;
+    const bool ul_line = (vga.crtc.underline_location & 0x1f) == line;
+    const uint8_t *ft[2] = { vga.draw.font_tables[0] + line * 4u, vga.draw.font_tables[1] + line * 4u };
+    while (blocks--) {
+        const uint8_t *cell = &vram[lvida & vidmask];
+        const unsigned chr = cell[0], attr = cell[1];
+        const unsigned font = ft[(attr >> 3) & 1][chr << 7];
+        unsigned bg = attr >> 4;
+        if (blinking) bg &= 7u;
+        const unsigned fg = (blink || !(attr & 0x80)) ? (attr & 0xf) : bg;
+        if (GCC_UNLIKELY((attr & 0x77) == 0x01 && ul_line)) bg = fg;
+        const uint32_t b4 = bg * 0x01010101u, x4 = (fg ^ bg) * 0x01010101u;
+        const uint32_t lo = b4 ^ (x4 & ce_text_exp4[font >> 4]);
+        const uint32_t hi = b4 ^ (x4 & ce_text_exp4[font & 15]);
+        draw[0] = (uint8_t)lo; draw[1] = (uint8_t)(lo >> 8); draw[2] = (uint8_t)(lo >> 16); draw[3] = (uint8_t)(lo >> 24);
+        draw[4] = (uint8_t)hi; draw[5] = (uint8_t)(hi >> 8); draw[6] = (uint8_t)(hi >> 16); draw[7] = (uint8_t)(hi >> 24);
+        if (dot9) {
+            /* the 9th pixel repeats the 8th for the line drawing characters C0h-DFh */
+            draw[8] = (uint8_t)(((font & 1) && ext9 && chr >= 0xc0 && chr <= 0xdf) ? fg : bg);
+            draw += 9;
+        } else {
+            draw += 8;
+        }
+        lvida += skip;
+    }
+
+    // draw the text mode cursor if needed (as in EGAVGA_TEXT_Combined_Draw_Line)
+    if ((vga.draw.cursor.count&0x8) && (line >= vga.draw.cursor.sline) && (line <= vga.draw.cursor.eline) && vga.draw.cursor.enabled) {
+        Bits attr_addr = ((Bits)vga.draw.cursor.address - (Bits)vidstart) >> (Bits)vga.config.addr_shift;
+        if (attr_addr >= 0 && attr_addr < (Bits)vga.draw.blocks) {
+            Bitu index = (Bitu)attr_addr * (vga.draw.char9dot ? 9u : 8u);
+            uint8_t *c = TempLine + index + 16 - vga.draw.panning;
+            const uint8_t foreground = vram[((vga.draw.cursor.address << 2ul) & vidmask) + 1] & 0xf;
+            for (Bitu i = 0; i < 8; i++) c[i] = foreground;
+        }
+    }
+    return TempLine + 16;
+}
+#endif
+
 static void VGA_TEXT_Xlat32_RawDraw_Line(uint8_t *dst,Bitu vidstart, Bitu line) {
     EGAVGA_TEXT_Combined_Draw_Line<MCH_RAW_SNAPSHOT,uint8_t>(dst,vidstart,line);
 }
@@ -3915,6 +3987,28 @@ void VGA_FreeBiosLogo(void) {
 	BIOSlogo.free();
 }
 
+/* out of line: its debugline_event (std::vector<std::string>) needs a cleanup, and with SjLj
+ * exceptions (CE) any function holding one registers an unwind context on every call; this runs
+ * for every scanline */
+static void __attribute__((noinline)) VGA_DrawSingleLine_PC98DebugEvents(void) {
+    for (unsigned int i=0;i < 2;i++) {
+        if (pc98_gdc[i].dbg_ev_partition) {
+            debugline_event ev;
+            char name[20];
+
+            sprintf(name,"%cPART%u",i==1?'G':'T',pc98_gdc[i].display_partition);
+            ev.event = DBGEV_SPLIT;
+            ev.addline(name);
+
+            sprintf(name,"%04x",pc98_gdc[i].scan_address);
+            ev.addline(name);
+
+            VGA_DebugAddEvent(ev);
+
+            pc98_gdc[i].dbg_ev_partition = false;
+        }
+    }
+}
 static void VGA_DrawSingleLine(Bitu /*blah*/) {
     unsigned int lines = 0;
     bool skiprender;
@@ -3933,25 +4027,8 @@ again:
         vga.draw.render_step = 0;
 
     if (!skiprender) {
-        if (video_debug_overlay && machine == MCH_PC98) {
-            for (unsigned int i=0;i < 2;i++) {
-                if (pc98_gdc[i].dbg_ev_partition) {
-                    debugline_event ev;
-                    char name[20];
-
-                    sprintf(name,"%cPART%u",i==1?'G':'T',pc98_gdc[i].display_partition);
-                    ev.event = DBGEV_SPLIT;
-                    ev.addline(name);
-
-                    sprintf(name,"%04x",pc98_gdc[i].scan_address);
-                    ev.addline(name);
-
-                    VGA_DebugAddEvent(ev);
-
-                    pc98_gdc[i].dbg_ev_partition = false;
-                }
-            }
-        }
+        if (video_debug_overlay && machine == MCH_PC98)
+            VGA_DrawSingleLine_PC98DebugEvents();
 
         VGA_DAC_DeferredUpdateColorPalette();
         if (GCC_UNLIKELY(vga.attr.disabled && !vga.dosboxig.svga)) {
@@ -4021,6 +4098,11 @@ again:
                 vga_3da_polled = false;
             }
             RENDER_DrawLine(TempLine);
+#if defined(_WIN32_WCE)
+        } else if (!render.updating) {
+            /* CE: the frame is not being rendered (frameskip / render.maxfps), so do not build the
+             * scanline at all; RENDER_DrawLine would just drop it */
+#endif
         } else {
             if ((CaptureState & CAPTURE_RAWIMAGE) && VGA_DrawRawLine && rawshot.capturing) {
                 if (rawshot.render_y < rawshot.image_height && rawshot.image != NULL) {
@@ -7167,6 +7249,9 @@ void VGA_CheckScanLength(void) {
 	}
 }
 
+#if defined(_WIN32_WCE)
+static bool ce_lin8_8bpp = false; /* M_LIN8 is drawn as 8bpp palette indices */
+#endif
 void VGA_ActivateHardwareCursor(void) {
 	bool hwcursor_active=false;
 
@@ -7198,6 +7283,9 @@ void VGA_ActivateHardwareCursor(void) {
 				break;
 			case M_LIN8:
 				VGA_DrawLine=VGA_Draw_VGA_Line_Xlat32_HWMouse;
+#if defined(_WIN32_WCE)
+				if (ce_lin8_8bpp) VGA_DrawLine=VGA_Draw_VGA_Line_HWMouse;
+#endif
 				break;
 			default:
 				VGA_DrawLine=VGA_Draw_VGA_Line_HWMouse;
@@ -7207,6 +7295,9 @@ void VGA_ActivateHardwareCursor(void) {
 		switch(vga.mode) {
 			case M_LIN8:
 				VGA_DrawLine=VGA_Draw_Xlat32_Linear_Line;
+#if defined(_WIN32_WCE)
+				if (ce_lin8_8bpp) VGA_DrawLine=VGA_Draw_Linear_Line;
+#endif
 				break;
 			case M_LIN24:
 				VGA_DrawLine=VGA_Draw_Linear_Line_24_to_32;
@@ -7977,6 +8068,13 @@ void VGA_SetupDrawing(Bitu /*val*/) {
 				bpp = 32;
 				VGA_DrawLine = VGA_Draw_Xlat32_Linear_Line;
 				VGA_DrawRawLine = VGA_RawDraw_Xlat32_Linear_Line;
+#if defined(_WIN32_WCE)
+				/* CE: palette indices (the render palette mirrors the DAC, see VGA_DAC_SendColor); the
+				 * S3 Streams overlay composites in 32bpp, so keep Xlat32 for those cards */
+				if (!(svgaCard == SVGA_S3Trio && (s3Card == S3_Trio64V || s3Card >= S3_ViRGE)))
+					bpp = 8;
+				ce_lin8_8bpp = (bpp == 8); /* VGA_ActivateHardwareCursor below picks the line function by it */
+#endif
 
 				if ((vga.s3.reg_3a & 0x10)||(svgaCard!=SVGA_S3Trio))
 					pix_per_char = 8; // TODO fiddle out the bits for other svga cards
@@ -8035,6 +8133,14 @@ void VGA_SetupDrawing(Bitu /*val*/) {
 						VGA_DrawRawLine = VGA_RawDraw_VGA_Planar_Xlat32_Line;
 					}
 					bpp = 32;
+#if defined(_WIN32_WCE)
+					/* CE: 16-colour planar as 8bpp attribute indices, like the text modes (the render
+					 * palette holds their colours, see VGA_DAC_SendColor) */
+					if (VGA_DrawLine == VGA_Draw_VGA_Planar_Xlat32_Line) {
+						VGA_DrawLine = CE_VGA_Draw_VGA_Planar_Xlat8_Line;
+						bpp = 8;
+					}
+#endif
 				}
 				break;
 			case M_CGA16:
@@ -8155,6 +8261,12 @@ void VGA_SetupDrawing(Bitu /*val*/) {
 					VGA_DrawLine = VGA_TEXT_Xlat32_Draw_Line;
 					VGA_DrawRawLine = VGA_TEXT_Xlat32_RawDraw_Line;
 					bpp = 32;
+#if defined(_WIN32_WCE)
+					if (!((vga.attr.mode_control & 0x40) && enable_supermegazeux_256colortext)) {
+						VGA_DrawLine = VGA_TEXT_Xlat8_Draw_Line;
+						bpp = 8;
+					}
+#endif
 				}
 				break;
 			case M_HERC_GFX:

@@ -722,11 +722,29 @@ static void write_p60(Bitu port,Bitu val,Bitu iolen) {
 
 static uint8_t port_61_data = 0;
 
+/* Port 61h bit 4 (DRAM refresh toggle, every 15us). */
+static uint8_t p61_refresh_bit(void) {
+#if defined(_WIN32_WCE)
+    /* At low cycles (cycles=max drops to 200, i.e. 5us per instruction) a polling loop
+     * such as "in al,61h / and al,10h / cmp al,ah / je" can sample at an exact multiple
+     * of the 30us period and never see a change, hanging the Win95 boot. Flip the bit
+     * whenever at least one half period has passed since the previous read, so every
+     * such read sees a toggle (the delay ends up no longer than intended). */
+    static double last_half = -1;
+    static uint8_t bit = 0;
+    const double half = floor(PIC_FullIndex() / 0.015);
+    if (half != last_half) { last_half = half; bit ^= 0x10; }
+    return bit;
+#else
+    return (fmod(PIC_FullIndex(),0.030) > 0.015)? 0x10:0;
+#endif
+}
+
 static Bitu read_p61(Bitu, Bitu) {
     unsigned char dbg;
     dbg = ((port_61_data & 0xF) |
         ((TIMER_GetOutput2() || (port_61_data&1) == 0)? 0x20:0) | // NTS: Timer 2 doesn't cycle if Port 61 gate turned off, and it becomes '1' when turned off
-        ((fmod(PIC_FullIndex(),0.030) > 0.015)? 0x10:0));
+        p61_refresh_bit());
 
     // Always return bit 6 as set for early PCs and as cleared for PCjr or Tandy. See https://www.vogons.org/viewtopic.php?t=50417.
     if(machine == MCH_PCJR || machine == MCH_TANDY)

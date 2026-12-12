@@ -682,8 +682,8 @@ void increaseticks() { //Make it return ticksRemain and set it in the function a
             }
         }
 
-        if (new_cmax < CPU_CYCLES_LOWER_LIMIT)
-            new_cmax = CPU_CYCLES_LOWER_LIMIT;
+        if (new_cmax < CPU_CYCLES_MIN)
+            new_cmax = CPU_CYCLES_MIN;
 
         /*
            LOG_MSG("cyclelog: current %6d   cmax %6d   ratio  %5d  done %3d   sched %3d",
@@ -722,8 +722,8 @@ void increaseticks() { //Make it return ticksRemain and set it in the function a
            account during the next auto cycle adjustment */
         RDTSC_rebase();
         CPU_CycleMax /= 3;
-        if (CPU_CycleMax < CPU_CYCLES_LOWER_LIMIT)
-            CPU_CycleMax = CPU_CYCLES_LOWER_LIMIT;
+        if (CPU_CycleMax < CPU_CYCLES_MIN)
+            CPU_CycleMax = CPU_CYCLES_MIN;
     }
 }
 
@@ -2205,6 +2205,13 @@ void DOSBOX_SetupConfigSections(void) {
     Pint->SetMinMax(0,10);
     Pint->Set_help("How many frames DOSBox-X skips before drawing one.");
     Pint->SetBasic(true);
+#if defined(_WIN32_WCE)
+    Pint = secprop->Add_int("maxfps",Property::Changeable::Always,20);
+    Pint->SetMinMax(0,100);
+    Pint->Set_help("Windows CE: draw at most this many frames per real second (0: no limit). Drawing is expensive\n"
+                   "on the device; without a limit it slows the emulation down and cycles=max stays at the minimum.");
+    Pint->SetBasic(true);
+#endif
 
     Pstring = secprop->Add_string("aspect", Property::Changeable::Always, "false");
     Pstring->Set_values(aspectmodes);

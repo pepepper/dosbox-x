@@ -3466,8 +3466,17 @@ void IDE_EmuINT13DiskReadByBIOS_LBA(unsigned char disk,uint64_t lba) {
                         IDE_SelfIO_In(ide,ide->base_io+7u,1);
 
                         /* for brevity assume it worked. we're here to bullshit Windows 95 after all */
+#if defined(_WIN32_WCE) || defined(FAKEV86IO_SKIP_DATA)
+                        /* the data words go to the device directly: each faked V86 IN is a nested
+                         * CPU run through the guest's I/O trap (~270 of them per sector made the
+                         * Win95 boot crawl on the device), and the ESDI driver only watches the
+                         * command/address ports to learn which controller the BIOS uses */
+                        for (unsigned int i=0;i < 256;i++)
+                            ide_baseio_r(ide->base_io+0u,2);
+#else
                         for (unsigned int i=0;i < 256;i++)
                             IDE_SelfIO_In(ide,ide->base_io+0u,2); /* 16-bit IDE data read */
+#endif
 
                         /* one more */
                         IDE_SelfIO_In(ide,ide->base_io+7u,1);        /* dum de dum reading status */
@@ -3637,8 +3646,13 @@ void IDE_EmuINT13DiskReadByBIOS(unsigned char disk,unsigned int cyl,unsigned int
                         IDE_SelfIO_In(ide,ide->base_io+7u,1);
 
                         /* for brevity assume it worked. we're here to bullshit Windows 95 after all */
+#if defined(_WIN32_WCE) || defined(FAKEV86IO_SKIP_DATA)
+                        for (unsigned int i=0;i < 256;i++) /* see the other copy of this loop */
+                            ide_baseio_r(ide->base_io+0u,2);
+#else
                         for (unsigned int i=0;i < 256;i++)
                             IDE_SelfIO_In(ide,ide->base_io+0,2); /* 16-bit IDE data read */
+#endif
 
                         /* one more */
                         IDE_SelfIO_In(ide,ide->base_io+7u,1);        /* dum de dum reading status */

@@ -63,6 +63,12 @@ extern cpu_cycles_count_t CPU_CycleMax;
 extern cpu_cycles_count_t CPU_OldCycleMax;
 extern cpu_cycles_count_t CPU_CyclePercUsed;
 extern cpu_cycles_count_t CPU_CycleLimit;
+#if defined(_WIN32_WCE)
+extern cpu_cycles_count_t CPU_CycleFloor;
+#define CPU_CYCLES_MIN CPU_CycleFloor
+#else
+#define CPU_CYCLES_MIN CPU_CYCLES_LOWER_LIMIT
+#endif
 extern cpu_cycles_count_t CPU_IODelayRemoved;
 extern cpu_cycles_count_t CPU_CyclesSet;
 extern unsigned char CPU_AutoDetermineMode;

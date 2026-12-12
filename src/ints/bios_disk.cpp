@@ -1450,6 +1450,71 @@ Int13Status imageDisk::Read_Sector(uint32_t head,uint32_t cylinder,uint32_t sect
     return Read_AbsoluteSector(sectnum, data);
 }
 
+#if defined(_WIN32_WCE)
+/* CE: reading a disk image on the device's NAND costs ~14 ms per fseek+fread of one sector (and
+ * up to 1 s at worst), while 8KB reads run at ~1MB/s: Windows 95 spent most of its boot waiting
+ * here. Read the image in 32KB blocks and keep the last 64 (2MB); writes go through to the file
+ * and update a cached block. */
+#define CE_DCACHE_BLOCK  32768u
+#define CE_DCACHE_BLOCKS 64u
+static struct CeDiskCacheEntry {
+    FILE *f;
+    uint64_t blk;
+    uint32_t len;   /* valid bytes (short at the end of the file) */
+    uint32_t used;  /* LRU stamp */
+} ce_dcache[CE_DCACHE_BLOCKS];
+static uint8_t *ce_dcache_data = NULL;
+static uint32_t ce_dcache_clock = 0;
+
+static int ce_dcache_find(FILE *f, uint64_t blk) {
+    for (unsigned i = 0; i < CE_DCACHE_BLOCKS; i++)
+        if (ce_dcache[i].f == f && ce_dcache[i].blk == blk) return (int)i;
+    return -1;
+}
+
+/* copy len bytes at file offset off (inside one block) to dst; false: not handled (caller reads) */
+static bool ce_dcache_read(FILE *f, uint64_t off, void *dst, uint32_t len) {
+    const uint64_t blk = off / CE_DCACHE_BLOCK;
+    const uint32_t in = (uint32_t)(off % CE_DCACHE_BLOCK);
+    if (in + len > CE_DCACHE_BLOCK) return false;
+    if (!ce_dcache_data) {
+        ce_dcache_data = (uint8_t*)malloc((size_t)CE_DCACHE_BLOCK * CE_DCACHE_BLOCKS);
+        if (!ce_dcache_data) return false;
+    }
+    int i = ce_dcache_find(f, blk);
+    if (i < 0) {
+        unsigned victim = 0;
+        for (unsigned k = 1; k < CE_DCACHE_BLOCKS; k++)
+            if (ce_dcache[k].used < ce_dcache[victim].used) victim = k;
+        i = (int)victim;
+        ce_dcache[i].f = NULL;
+        if (fseeko64(f, (fseek_ofs_t)(blk * CE_DCACHE_BLOCK), SEEK_SET) != 0) return false;
+        const size_t got = fread(ce_dcache_data + (size_t)i * CE_DCACHE_BLOCK, 1, CE_DCACHE_BLOCK, f);
+        ce_dcache[i].f = f;
+        ce_dcache[i].blk = blk;
+        ce_dcache[i].len = (uint32_t)got;
+    }
+    if (in + len > ce_dcache[i].len) return false;
+    ce_dcache[i].used = ++ce_dcache_clock;
+    memcpy(dst, ce_dcache_data + (size_t)i * CE_DCACHE_BLOCK + in, len);
+    return true;
+}
+
+static void ce_dcache_write(FILE *f, uint64_t off, const void *src, uint32_t len) {
+    const uint64_t blk = off / CE_DCACHE_BLOCK;
+    const uint32_t in = (uint32_t)(off % CE_DCACHE_BLOCK);
+    int i = ce_dcache_find(f, blk);
+    if (i < 0) return;
+    if (in + len > ce_dcache[i].len) { ce_dcache[i].f = NULL; return; }
+    memcpy(ce_dcache_data + (size_t)i * CE_DCACHE_BLOCK + in, src, len);
+}
+
+static void ce_dcache_forget(FILE *f) {
+    for (unsigned i = 0; i < CE_DCACHE_BLOCKS; i++)
+        if (ce_dcache[i].f == f) ce_dcache[i].f = NULL;
+}
+#endif
+
 Int13Status imageDisk::Read_AbsoluteSector(uint32_t sectnum, void * data) {
 	if (ffdd) return ffdd->ReadSector(sectnum, data);
 
@@ -1465,6 +1530,10 @@ Int13Status imageDisk::Read_AbsoluteSector(uint32_t sectnum, void * data) {
 
     //LOG_MSG("Reading sectors %ld at bytenum %I64d", sectnum, bytenum);
 
+#if defined(_WIN32_WCE)
+    if (ce_dcache_read(diskimg, bytenum, data, sector_size))
+        return Int13Status::NoError;
+#endif
     fseeko64(diskimg,(fseek_ofs_t)bytenum,SEEK_SET);
     res = (uint64_t)ftello64(diskimg);
     if (res != bytenum) {
@@ -1516,6 +1585,9 @@ Int13Status imageDisk::Write_AbsoluteSector(uint32_t sectnum, const void *data) 
         LOG_MSG("WARNING: fseek() failed in Write_AbsoluteSector for sector %lu\n",(unsigned long)sectnum);
 
     size_t ret=fwrite(data, sector_size, 1, diskimg);
+#if defined(_WIN32_WCE)
+    if (ret > 0) ce_dcache_write(diskimg, bytenum, data, sector_size);
+#endif
 
     return ((ret>0)?Int13Status::NoError:Int13Status::ControllerFailure);
 
@@ -1798,6 +1870,9 @@ imageDisk::imageDisk(class DOS_Drive *useDrive, unsigned int letter, uint32_t fr
 imageDisk::~imageDisk()
 {
     if(diskimg != NULL) {
+#if defined(_WIN32_WCE)
+        ce_dcache_forget(diskimg);
+#endif
         fclose(diskimg);
         diskimg=NULL;
     }

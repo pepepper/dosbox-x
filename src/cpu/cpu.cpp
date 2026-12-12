@@ -209,6 +209,9 @@ cpu_cycles_count_t CPU_CycleMax = 3000;
 cpu_cycles_count_t CPU_OldCycleMax = 3000;
 cpu_cycles_count_t CPU_CyclePercUsed = 100;
 cpu_cycles_count_t CPU_CycleLimit = -1;
+#if defined(_WIN32_WCE)
+cpu_cycles_count_t CPU_CycleFloor = CPU_CYCLES_LOWER_LIMIT; /* CE: "cycles=max floor N" */
+#endif
 cpu_cycles_count_t CPU_CycleUp = 0;
 cpu_cycles_count_t CPU_CycleDown = 0;
 cpu_cycles_count_t CPU_CyclesSet = 3000;
@@ -3471,8 +3474,8 @@ void CPU_Enable_SkipAutoAdjust(void) {
 	if (CPU_CycleAutoAdjust) {
 		RDTSC_rebase();
 		CPU_CycleMax /= 2;
-		if (CPU_CycleMax < CPU_CYCLES_LOWER_LIMIT)
-			CPU_CycleMax = CPU_CYCLES_LOWER_LIMIT;
+		if (CPU_CycleMax < CPU_CYCLES_MIN)
+			CPU_CycleMax = CPU_CYCLES_MIN;
 	}
 	CPU_SkipCycleAutoAdjust=true;
 }
@@ -3788,6 +3791,9 @@ public:
 		std::string str ;
 		CommandLine cmd(nullptr,p->GetSection()->Get_string("parameters"));
 		if (type=="max") {
+#if defined(_WIN32_WCE)
+			CPU_CycleFloor = CPU_CYCLES_LOWER_LIMIT;
+#endif
 			RDTSC_rebase();
 			CPU_CycleMax=0;
 			CPU_CyclePercUsed=100;
@@ -3810,8 +3816,22 @@ public:
 							if (cyclimit>0) CPU_CycleLimit=cyclimit;
 						}
 					}
+#if defined(_WIN32_WCE)
+					else if (str=="floor") {
+						cmdnum++;
+						if (cmd.FindCommand((unsigned int)cmdnum,str)) {
+							int cycfloor=0;
+							std::istringstream stream(str);
+							stream >> cycfloor;
+							if (cycfloor>CPU_CYCLES_LOWER_LIMIT) CPU_CycleFloor=cycfloor;
+						}
+					}
+#endif
 				}
 			}
+#if defined(_WIN32_WCE)
+			if (CPU_CycleMax < CPU_CycleFloor) CPU_CycleMax = CPU_CycleFloor;
+#endif
 		} else {
 			if (type=="auto") {
 				RDTSC_rebase();

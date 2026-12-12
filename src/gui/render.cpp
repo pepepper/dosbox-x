@@ -396,6 +396,13 @@ static void RENDER_ClearCacheHandler(const void * src) {
 
 extern void GFX_SetTitle(int32_t cycles, int frameskip, Bits timing, bool paused);
 
+#if defined(_WIN32_WCE)
+static Uint32 ce_render_min_ms = 50;
+static void CE_SetMaxFps(Section_prop *section) {
+    const int fps = section->Get_int("maxfps");
+    ce_render_min_ms = fps > 0 ? (Uint32)(1000 / fps) : 0;
+}
+#endif
 bool RENDER_StartUpdate(void) {
 
     if (GCC_UNLIKELY(render.updating))
@@ -411,6 +418,16 @@ bool RENDER_StartUpdate(void) {
         return false;
     }
     render.frameskip.count=0;
+#if defined(_WIN32_WCE)
+    /* real-time frame limit (render.maxfps): skip the frame if the last one was drawn too recently */
+    if (ce_render_min_ms) {
+        static Uint32 last_frame;
+        const Uint32 now = SDL_GetTicks();
+        if (now - last_frame < ce_render_min_ms)
+            return false;
+        last_frame = now;
+    }
+#endif
     if (render.scale.inMode == scalerMode8 && sdl.desktop.want_type != SCREEN_TTF) {
         Check_Palette();
     }
@@ -1376,6 +1393,9 @@ void RENDER_OnSectionPropChange(Section *x) {
 #endif
 
     render.frameskip.max = (Bitu)section->Get_int("frameskip");
+#if defined(_WIN32_WCE)
+    CE_SetMaxFps(section);
+#endif
 
     vga.draw.doublescan_set=section->Get_bool("doublescan");
     vga.draw.char9_set=section->Get_bool("char9");
@@ -1659,6 +1679,9 @@ void RENDER_Init() {
 #endif
 
     render.frameskip.max=(Bitu)section->Get_int("frameskip");
+#if defined(_WIN32_WCE)
+    CE_SetMaxFps(section);
+#endif
 
     MAPPER_AddHandler(DecreaseFrameSkip,MK_nothing,0,"decfskip","Decrease frameskip");
     MAPPER_AddHandler(IncreaseFrameSkip,MK_nothing,0,"incfskip","Increase frameskip");
