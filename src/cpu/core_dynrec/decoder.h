@@ -115,6 +115,14 @@ static CacheBlockDynRec * CreateCacheBlock(CodePageHandlerDynRec * codepage,Phys
 		decode.rep=REP_NONE;
 		decode.cycles++;
 		decode.op_start=decode.code;
+#if defined(CE_DYNREC_PF)
+		if (use_dynamic_core_with_paging) {
+			/* for a page fault thrown from a helper of this instruction (see CE_DYNREC_PF) */
+			uint32_t off=(uint32_t)(decode.op_start-decode.code_start);
+			if (!cpu.code.big) off&=0xffff;
+			gen_mov_direct_dword(&core_dynrec.pf_eip_off,off);
+		}
+#endif
 restart_prefix:
 		Bitu opcode;
 		if (!decode.page.invmap) opcode=decode_fetchb();

@@ -49,9 +49,37 @@ extern bool do_lds_wraparound;
 extern bool enable_fpu;
 
 #define CACHE_MAXSIZE	(4096*3)
+#if defined(_WIN32_WCE)
+/* Windows CE (Sharp Brain): ~11MB of RAM is left with the normal core, and VirtualAlloc(MEM_COMMIT)
+   takes physical pages up front, so keep the code cache and the block table small
+   (CacheBlockDynRec is ~80 bytes: 128K blocks would be 10MB) */
+/* Sized at the first cache_init from the free memory: Windows 95's code does not fit the small
+   cache (1000s of blocks rebuilt and 10s of code pages evicted per second at the desktop) */
+static Bitu ce_cache_total = 1024*1024*2, ce_cache_pages = 256, ce_cache_blocks = 16*1024;
+static void ce_cache_choose_size(void) {
+	MEMORYSTATUS mst;
+	mst.dwLength = sizeof(mst);
+	GlobalMemoryStatus(&mst);
+	if (mst.dwAvailPhys >= 40u*1024*1024) {
+		/* Win95 boot: with 4MB the code area was full after ~100 s and from then on almost every new
+		 * block overwrote a live one (wrap ~= dyn, 15-30% of the time recompiling). About 5MB more. */
+		ce_cache_total = 1024*1024*8;
+		ce_cache_pages = 768;
+		ce_cache_blocks = 64*1024;
+	} else if (mst.dwAvailPhys >= 20u*1024*1024) { /* about 7MB more than the small cache */
+		ce_cache_total = 1024*1024*4;
+		ce_cache_pages = 768;
+		ce_cache_blocks = 48*1024;
+	}
+}
+#define CACHE_TOTAL		ce_cache_total
+#define CACHE_PAGES		ce_cache_pages
+#define CACHE_BLOCKS	ce_cache_blocks
+#else
 #define CACHE_TOTAL		(1024*1024*8)
 #define CACHE_PAGES		(512)
 #define CACHE_BLOCKS	(128*1024)
+#endif
 #define CACHE_ALIGN		(16)
 #define DYN_HASH_SHIFT	(4)
 #define DYN_PAGE_HASH	(4096>>DYN_HASH_SHIFT)
@@ -127,7 +155,29 @@ static struct {
 	Bitu callback;				// the occurred callback
 	Bitu readdata;				// spare space used when reading from memory
 	uint32_t protected_regs[8];	// space to save/restore register values
+#if defined(_WIN32_WCE)
+	uint32_t pf_eip_off;		// offset of the running instruction from the block start (see CE_DYNREC_PF)
+#endif
 } core_dynrec;
+
+#if defined(_WIN32_WCE)
+/* CE: dynrec with paging (use dynamic core with paging on=true) without the recursive page fault.
+ *
+ * The generated code checks the _checked memory accesses itself and leaves through the exception
+ * exit with EIP at the instruction start. Everything else (helpers such as push/pop, far calls,
+ * string ops, descriptor loads) used to take the recursive route: run the guest #PF handler inside
+ * the memory access and continue. Windows 9x switches threads in its #PF handler, so that breaks.
+ * Instead, while a block runs, page faults throw GuestPageFaultException (as in the normal core).
+ * SjLj exceptions (cegcc) unwind through the JIT frames, since they do not walk the stack. Each
+ * instruction of a block compiled for this mode stores its offset from the block start, so the
+ * catch can move EIP to the faulting instruction before the main loop raises #PF.
+ * Faults while fetching an instruction that crosses into the next page are recorded by the decoder
+ * (decoder_pf) and the block is rebuilt shorter instead (as core_dyn_x86 does). */
+#define CE_DYNREC_PF 1
+extern bool use_dynamic_core_with_paging;
+static struct { bool had; } decoder_pf = { false };
+static bool ce_dynrec_in_jit = false;
+#endif
 
 
 #include "core_dynrec/cache.h"
@@ -290,11 +340,46 @@ Bits CPU_Core_Dynrec_Run(void) {
 			// unless the instruction is known to be modified
 			if (!chandler->invalidation_map || (chandler->invalidation_map[ip_point&4095]<4)) {
 				// translate up to 32 instructions
+#if defined(CE_DYNREC_PF)
+				Bitu max_ops=32;
+				decoder_pf.had=false;
+				block=CreateCacheBlock(chandler,ip_point,max_ops);
+				while (decoder_pf.had) {
+					/* an instruction ran into a page that is not present: drop the block and
+					 * translate fewer instructions; if it is the first one, raise #PF for it
+					 * (the _checked fetch prepared cpu.exception and cr2) */
+					block->Clear();
+					decoder_pf.had=false;
+					if (max_ops == 1) {
+						CPU_Exception(cpu.exception.which,cpu.exception.error);
+						block=nullptr;
+						break;
+					}
+					max_ops/=2;
+					block=CreateCacheBlock(chandler,ip_point,max_ops);
+				}
+				if (!block) continue;
+#else
 				block=CreateCacheBlock(chandler,ip_point,32);
+#endif
 			} else {
 				dosbox_allow_nonrecursive_page_fault = true;
 				// let the normal core handle this instruction to avoid zero-sized blocks
 				cpu_cycles_count_t old_cycles=CPU_Cycles;
+#if defined(_WIN32_WCE)
+				/* Code that writes into its own page (Win95 16-bit code next to its data) came here
+				 * once per instruction, 60-100k times a second while dragging. Give the normal core
+				 * up to 32 cycles and go back to the main loop afterwards, like the BR_Opcode path:
+				 * the normal core may have cut CPU_Cycles short on purpose (STI/POPF with an IRQ
+				 * pending, a PIC event due, HLT), and continuing here with the remaining cycles
+				 * restored would ignore that (an earlier version did, and Win95 never finished a
+				 * drag-and-drop). */
+				cpu_cycles_count_t give=old_cycles<32?old_cycles:32;
+				if (give<1) give=1;
+				CPU_CycleLeft+=old_cycles-give;
+				CPU_Cycles=give;
+				return CPU_Core_Normal_Run();
+#else
 				CPU_Cycles=1;
 				CPU_CycleLeft+=old_cycles;
 				Bits nc_retcode=CPU_Core_Normal_Run();
@@ -304,6 +389,7 @@ Bits CPU_Core_Dynrec_Run(void) {
 					continue;
 				}
 				return nc_retcode;
+#endif
 			}
 		}
 
@@ -311,7 +397,21 @@ run_block:
 		cache.block.running=nullptr;
 		// now we're ready to run the dynamic code block
 //		BlockReturnDynRec ret=((BlockReturnDynRec (*)(void))(block->cache.start))();
+#if defined(CE_DYNREC_PF)
+		BlockReturnDynRec ret;
+		if (use_dynamic_core_with_paging) {
+			/* no try here: SjLj registers a try block on every call of this function (6% of the
+			 * time in Win95); Normal_Loop's catch calls CE_DynrecFaultFixup instead */
+			dosbox_allow_nonrecursive_page_fault = true;
+			ce_dynrec_in_jit = true;
+			ret=core_dynrec.runcode(block->cache.xstart);
+			ce_dynrec_in_jit = false;
+			dosbox_allow_nonrecursive_page_fault = false;
+		}
+		else ret=core_dynrec.runcode(block->cache.xstart);
+#else
 		BlockReturnDynRec ret=core_dynrec.runcode(block->cache.xstart);
+#endif
 
         if (sizeof(CPU_Cycles) > 4) {
             // HACK: All dynrec cores for each processor assume CPU_Cycles is 32-bit wide.
@@ -376,8 +476,37 @@ run_block:
 			// some instruction has been encountered that could not be translated
 			// (thus it is not part of the code block), the normal core will
 			// handle this instruction
+#if defined(CE_DYNREC_PF)
+			{
+				/* A REP string instruction the decoder cannot translate (INS/OUTS, SCAS, CMPS): the
+				 * normal core handles as many elements as it has cycles, so with 1 cycle it did one
+				 * element per trip through here (256 trips for each IDE sector read with REP INSW).
+				 * Give it the count (+1 for the instruction) so it finishes in one go, and nothing more,
+				 * so the following code still runs translated. */
+				Bits give=1;
+				PhysPt a=SegPhys(cs)+reg_eip;
+				bool rep=false, a32=cpu.code.big;
+				uint8_t op=0;
+				for (int k=0;k<6;k++) {
+					if (mem_readb_checked(a,&op)) { op=0; break; }
+					if (op==0xF2||op==0xF3) { rep=true; a++; continue; }
+					if (op==0x67) { a32=!a32; a++; continue; }
+					if (op==0x66||op==0x26||op==0x2E||op==0x36||op==0x3E||op==0x64||op==0x65||op==0xF0) { a++; continue; }
+					break;
+				}
+				if (rep && ((op>=0x6C && op<=0x6F) || (op>=0xA4 && op<=0xA7) || (op>=0xAA && op<=0xAF))) {
+					const Bits n=(Bits)(a32 ? reg_ecx : reg_cx);
+					give = n + 1;
+					if (give > CPU_Cycles) give = CPU_Cycles;
+					if (give < 1) give = 1;
+				}
+				CPU_CycleLeft+=CPU_Cycles-give;
+				CPU_Cycles=give;
+			}
+#else
 			CPU_CycleLeft+=CPU_Cycles;
 			CPU_Cycles=1;
+#endif
 			dosbox_allow_nonrecursive_page_fault = true;
 			return CPU_Core_Normal_Run();
 
@@ -443,4 +572,16 @@ void CPU_Core_Dynrec_Cache_Close(void) {
 void CPU_Core_Dynrec_Cache_Reset(void) {
 	cache_reset();
 }
+#if defined(CE_DYNREC_PF)
+/* called from Normal_Loop's catch: a page fault thrown while a block ran (see CE_DYNREC_PF) */
+void CE_DynrecFaultFixup(const GuestPageFaultException &) {
+	if (!ce_dynrec_in_jit) return;
+	ce_dynrec_in_jit = false;
+	/* reg_eip still holds the start of the running block (exits add their offset) */
+	cache.block.running=nullptr;
+	if (cpu.code.big) reg_eip += core_dynrec.pf_eip_off;
+	else reg_ip = (uint16_t)(reg_ip + core_dynrec.pf_eip_off);
+}
+#endif
+
 #endif

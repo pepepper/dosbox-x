@@ -130,6 +130,17 @@ static struct DynDecodeDynRec {
 
 static bool MakeCodePage(Bitu lin_addr,CodePageHandlerDynRec * &cph) {
 	uint8_t rdval;
+#if defined(CE_DYNREC_PF)
+	{
+		/* fast path: the TLB already maps the page to its code page handler (so it is present);
+		 * this runs for every block dispatch */
+		PageHandler * h=get_tlb_readhandler((PhysPt)lin_addr);
+		if (h->flags & PFLAG_HASCODE) {
+			cph=(CodePageHandlerDynRec *)h;
+			return false;
+		}
+	}
+#endif
 	//Ensure page contains memory:
 	if (GCC_UNLIKELY(mem_readb_checked((PhysPt)lin_addr,&rdval))) return true;
 
@@ -202,6 +213,18 @@ static void decode_advancepage(void) {
 	// trigger possible page fault here
 	decode.page.first++;
 	Bitu faddr=decode.page.first << 12;
+#if defined(CE_DYNREC_PF)
+	if (use_dynamic_core_with_paging) {
+		uint8_t rdval;
+		if (mem_readb_checked((PhysPt)faddr,&rdval)) {
+			/* not present: CPU_Core_Dynrec_Run rebuilds the block shorter */
+			decoder_pf.had=true;
+			decode.page.first--;
+			return;
+		}
+	}
+	else
+#endif
 	mem_readb((PhysPt)faddr);
 	MakeCodePage(faddr,decode.page.code);
 	CacheBlockDynRec * newblock=cache_getblock();
@@ -218,7 +241,13 @@ static void decode_advancepage(void) {
 // fetch the next byte of the instruction stream
 static uint8_t decode_fetchb(void) {
 	if (GCC_UNLIKELY(decode.page.index>=4096)) {
+#if defined(CE_DYNREC_PF)
+		if (decoder_pf.had) return 0;
 		decode_advancepage();
+		if (decoder_pf.had) return 0; /* the rest of this block is thrown away */
+#else
+		decode_advancepage();
+#endif
 	}
 	decode.page.wmap[decode.page.index]+=0x01;
 	decode.page.index++;
@@ -232,7 +261,7 @@ static uint16_t decode_fetchw(void) {
 		val|=decode_fetchb() << 8;
 		return val;
 	}
-	*(uint16_t *)&decode.page.wmap[decode.page.index]+=0x0101;
+	host_writew(&decode.page.wmap[decode.page.index], (uint16_t)(host_readw(&decode.page.wmap[decode.page.index]) + 0x0101)); /* byte-wise: no unaligned access (ARMv5) */
 	decode.code+=2;decode.page.index+=2;
 	return mem_readw(decode.code-2);
 }
@@ -246,7 +275,7 @@ static uint32_t decode_fetchd(void) {
 		return val;
         /* Advance to the next page */
 	}
-	*(uint32_t *)&decode.page.wmap[decode.page.index]+=0x01010101;
+	host_writed(&decode.page.wmap[decode.page.index], (uint32_t)(host_readd(&decode.page.wmap[decode.page.index]) + 0x01010101)); /* byte-wise: no unaligned access (ARMv5) */
 	decode.code+=4;decode.page.index+=4;
 	return mem_readd(decode.code-4);
 }
@@ -290,8 +319,8 @@ static void INLINE decode_increase_wmapmask(Bitu size) {
     if (activecb->cache.wmapmask != NULL) {
         switch (size) {
         case 1: activecb->cache.wmapmask[mapidx] += 0x01; break;
-        case 2: (*(uint16_t*)& activecb->cache.wmapmask[mapidx]) += 0x0101; break;
-        case 4: (*(uint32_t*)& activecb->cache.wmapmask[mapidx]) += 0x01010101; break;
+        case 2: host_writew(&activecb->cache.wmapmask[mapidx], (uint16_t)(host_readw(&activecb->cache.wmapmask[mapidx]) + 0x0101)); /* byte-wise: no unaligned access (ARMv5) */ break;
+        case 4: host_writed(&activecb->cache.wmapmask[mapidx], (uint32_t)(host_readd(&activecb->cache.wmapmask[mapidx]) + 0x01010101)); /* byte-wise: no unaligned access (ARMv5) */ break;
         }
     }
 }
@@ -1231,6 +1260,11 @@ static void InitFlagsOptimization(void) {
 // because the current instruction destroys all condition flags and
 // the flags are not required before
 static void InvalidateFlags(void) {
+#if defined(CE_DYNREC_PF)
+	/* with paging a helper may fault mid-block; the guest must see the flags of every instruction
+	 * before the faulting one, so do not drop flag computations that a later one overwrites */
+	if (use_dynamic_core_with_paging) { mf_functions_num=0; return; }
+#endif
 #ifdef DRC_FLAGS_INVALIDATION
 	for (Bitu ct=0; ct<mf_functions_num; ct++) {
 		gen_fill_function_ptr(mf_functions[ct].pos,mf_functions[ct].fct_ptr,mf_functions[ct].ftype);
@@ -1243,6 +1277,11 @@ static void InvalidateFlags(void) {
 // because the current instruction destroys all condition flags and
 // the flags are not required before
 template <typename T> static void InvalidateFlags(const T current_simple_function,Bitu flags_type) {
+#if defined(CE_DYNREC_PF)
+	/* with paging a helper may fault mid-block; the guest must see the flags of every instruction
+	 * before the faulting one, so do not drop flag computations that a later one overwrites */
+	if (use_dynamic_core_with_paging) { mf_functions_num=0; return; }
+#endif
 #ifdef DRC_FLAGS_INVALIDATION
 	for (Bitu ct=0; ct<mf_functions_num; ct++) {
 		gen_fill_function_ptr(mf_functions[ct].pos,mf_functions[ct].fct_ptr,mf_functions[ct].ftype);
@@ -1258,6 +1297,11 @@ template <typename T> static void InvalidateFlags(const T current_simple_functio
 // destroys all condition flags and the flags weren't needed in-between
 // this function can be replaced by a simpler one as well
 template <typename T> static void InvalidateFlagsPartially(const T current_simple_function,Bitu flags_type) {
+#if defined(CE_DYNREC_PF)
+	/* with paging a helper may fault mid-block; the guest must see the flags of every instruction
+	 * before the faulting one, so do not drop flag computations that a later one overwrites */
+	if (use_dynamic_core_with_paging) { mf_functions_num=0; return; }
+#endif
 #ifdef DRC_FLAGS_INVALIDATION
 	mf_functions[mf_functions_num].pos=cache.pos;
 	mf_functions[mf_functions_num].fct_ptr=reinterpret_cast<void*>((uintptr_t)current_simple_function);
@@ -1270,6 +1314,11 @@ template <typename T> static void InvalidateFlagsPartially(const T current_simpl
 // destroys all condition flags and the flags weren't needed in-between
 // this function can be replaced by a simpler one as well
 template <typename T> static void InvalidateFlagsPartially(const T current_simple_function,DRC_PTR_SIZE_IM cpos,Bitu flags_type) {
+#if defined(CE_DYNREC_PF)
+	/* with paging a helper may fault mid-block; the guest must see the flags of every instruction
+	 * before the faulting one, so do not drop flag computations that a later one overwrites */
+	if (use_dynamic_core_with_paging) { mf_functions_num=0; return; }
+#endif
 #ifdef DRC_FLAGS_INVALIDATION
 	mf_functions[mf_functions_num].pos=(uint8_t*)cpos;
 	mf_functions[mf_functions_num].fct_ptr=reinterpret_cast<void*>((uintptr_t)current_simple_function);

@@ -531,6 +531,10 @@ static Bitu Normal_Loop(void) {
     }
     catch (const GuestPageFaultException& pf) {
         Bitu FillFlags(void);
+#if defined(_WIN32_WCE) && C_DYNREC
+        void CE_DynrecFaultFixup(const GuestPageFaultException &pf);
+        CE_DynrecFaultFixup(pf);
+#endif
 
 //      LOG_MSG("Guest page fault %08x code %08x",(unsigned int)pf.lin_addr,(unsigned int)pf.faultcode);
 

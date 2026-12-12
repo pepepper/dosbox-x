@@ -88,8 +88,8 @@ typedef uint8_t HostReg;
 
 
 static void cache_block_closing(uint8_t* block_start,Bitu block_size) {
-#ifdef _MSC_VER
-    //flush cache - Win32 API for MSVC
+#if defined(_MSC_VER) || defined(_WIN32_WCE)
+    //flush cache - Win32 API (MSVC, and Windows CE where the Linux cacheflush syscall does not exist)
     FlushInstructionCache(GetCurrentProcess(), block_start, block_size);
 #else
 #if (__ARM_EABI__)

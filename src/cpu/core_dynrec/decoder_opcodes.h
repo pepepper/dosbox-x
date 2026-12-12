@@ -1419,25 +1419,65 @@ static void dyn_leave(void) {
 
 
 static void dynrec_pusha_word(void) {
+#if defined(CE_DYNREC_PF)
+	const uint32_t ce_old_esp=reg_esp;
+	try {
+#endif
 	uint16_t old_sp=reg_sp;
 	CPU_Push16(reg_ax);CPU_Push16(reg_cx);CPU_Push16(reg_dx);CPU_Push16(reg_bx);
 	CPU_Push16(old_sp);CPU_Push16(reg_bp);CPU_Push16(reg_si);CPU_Push16(reg_di);
+#if defined(CE_DYNREC_PF)
+	} catch (const GuestPageFaultException &) {
+		reg_esp=ce_old_esp; /* restart the whole instruction */
+		throw;
+	}
+#endif
 }
 
 static void dynrec_pusha_dword(void) {
+#if defined(CE_DYNREC_PF)
+	const uint32_t ce_old_esp=reg_esp;
+	try {
+#endif
 	uint32_t tmpesp = reg_esp;
 	CPU_Push32(reg_eax);CPU_Push32(reg_ecx);CPU_Push32(reg_edx);CPU_Push32(reg_ebx);
 	CPU_Push32(tmpesp);CPU_Push32(reg_ebp);CPU_Push32(reg_esi);CPU_Push32(reg_edi);
+#if defined(CE_DYNREC_PF)
+	} catch (const GuestPageFaultException &) {
+		reg_esp=ce_old_esp; /* restart the whole instruction */
+		throw;
+	}
+#endif
 }
 
 static void dynrec_popa_word(void) {
+#if defined(CE_DYNREC_PF)
+	const uint32_t ce_old_esp=reg_esp;
+	try {
+#endif
 	reg_di=CPU_Pop16();reg_si=CPU_Pop16();
 	reg_bp=CPU_Pop16();CPU_Pop16();		//Don't save SP
 	reg_bx=CPU_Pop16();reg_dx=CPU_Pop16();
 	reg_cx=CPU_Pop16();reg_ax=CPU_Pop16();
+#if defined(CE_DYNREC_PF)
+	} catch (const GuestPageFaultException &) {
+		reg_esp=ce_old_esp; /* restart the whole instruction */
+		throw;
+	}
+#endif
 }
 
 static void dynrec_popa_dword(void) {
+#if defined(CE_DYNREC_PF)
+	const uint32_t ce_old_esp=reg_esp;
+	try {
+#endif
 	reg_edi=CPU_Pop32();reg_esi=CPU_Pop32();reg_ebp=CPU_Pop32();CPU_Pop32();	//Don't save ESP
 	reg_ebx=CPU_Pop32();reg_edx=CPU_Pop32();reg_ecx=CPU_Pop32();reg_eax=CPU_Pop32();
+#if defined(CE_DYNREC_PF)
+	} catch (const GuestPageFaultException &) {
+		reg_esp=ce_old_esp; /* restart the whole instruction */
+		throw;
+	}
+#endif
 }

@@ -186,7 +186,7 @@ public:
 			host_readw(&invalidation_map[addr])+0x101);
 #else
         if (invalidation_map != NULL)
-            (*(uint16_t*)& invalidation_map[addr]) += 0x101;
+            host_writew(&invalidation_map[addr], (uint16_t)(host_readw(&invalidation_map[addr]) + 0x101)); /* byte-wise: no unaligned access (ARMv5) */
 #endif
 		InvalidateRange(addr,addr+(Bitu)1);
 	}
@@ -212,7 +212,7 @@ public:
 			host_readd(&invalidation_map[addr])+0x1010101);
 #else
         if (invalidation_map != NULL)
-            (*(uint32_t*)& invalidation_map[addr]) += 0x1010101;
+            host_writed(&invalidation_map[addr], (uint32_t)(host_readd(&invalidation_map[addr]) + 0x1010101)); /* byte-wise: no unaligned access (ARMv5) */
 #endif
 		InvalidateRange(addr,addr+(Bitu)3);
 	}
@@ -268,7 +268,7 @@ public:
 				host_readw(&invalidation_map[addr])+0x101);
 #else
             if (invalidation_map != NULL)
-                (*(uint16_t*)& invalidation_map[addr]) += 0x101;
+                host_writew(&invalidation_map[addr], (uint16_t)(host_readw(&invalidation_map[addr]) + 0x101)); /* byte-wise: no unaligned access (ARMv5) */
 #endif
 			if (InvalidateRange(addr,addr+(Bitu)1)) {
 				cpu.exception.which=SMC_CURRENT_BLOCK;
@@ -301,7 +301,7 @@ public:
 				host_readd(&invalidation_map[addr])+0x1010101);
 #else
             if (invalidation_map != NULL)
-                (*(uint32_t*)& invalidation_map[addr]) += 0x1010101;
+                host_writed(&invalidation_map[addr], (uint32_t)(host_readd(&invalidation_map[addr]) + 0x1010101)); /* byte-wise: no unaligned access (ARMv5) */
 #endif
 			if (InvalidateRange(addr,addr+(Bitu)3)) {
 				cpu.exception.which=SMC_CURRENT_BLOCK;
@@ -678,6 +678,9 @@ static void cache_reset(void) {
 
 
 static void cache_init(bool enable) {
+#if defined(_WIN32_WCE)
+	{ static bool chosen=false; if (enable && !chosen) { chosen=true; ce_cache_choose_size(); } }
+#endif
 	if (enable) {
 		Bits i;
 		// see if cache is already initialized
