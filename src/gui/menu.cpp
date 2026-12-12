@@ -2755,6 +2755,13 @@ void DOSBoxMenu::updateRect(void) {
     menuBox.y = 0;
     menuBox.w = menuVisible ? (unsigned int)screenWidth : 0;
     menuBox.h = menuVisible ? (unsigned int)menuBarHeight : 0;
+#if defined(_WIN32_WCE)
+    if (menuVisible && sideWidth != 0 && sideWidth < screenWidth) {
+        menuBox.x = (int)(screenWidth - sideWidth);
+        menuBox.w = sideWidth;
+        menuBox.h = (unsigned int)screenHeight;
+    }
+#endif
 #if 0
     LOG_MSG("SDL menuBox w=%d h=%d",menuBox.w,menuBox.h);
 #endif
@@ -2770,6 +2777,26 @@ void DOSBoxMenu::layoutMenu(void) {
     x = menuBox.x;
     y = menuBox.y;
 
+#if defined(_WIN32_WCE)
+    if (sideWidth != 0 && menuBox.h > menuBarHeight) {
+        /* vertical: one full width row per top level item, twice the text height for the pen */
+        for (auto i=display_list.disp_list.begin();i!=display_list.disp_list.end();i++) {
+            DOSBoxMenu::item &item = get_item(*i);
+
+            item.placeItem(*this, x, y, /*toplevel*/true);
+            if (item.status.hidden) continue;
+            item.placeItemFinal(*this, 0, /*toplevel*/true);
+            item.screenBox.w = menuBox.w;
+            item.screenBox.h = (unsigned int)fontCharHeight * 2u;
+            item.textBox.y = item.checkBox.y = (int)fontCharHeight / 2;
+            y += item.screenBox.h;
+        }
+        ceItemsBottom = y;
+        for (auto i=display_list.disp_list.begin();i!=display_list.disp_list.end();i++)
+            get_item(*i).layoutSubmenu(*this, /*toplevel*/true);
+        return;
+    }
+#endif
     for (auto i=display_list.disp_list.begin();i!=display_list.disp_list.end();i++) {
         DOSBoxMenu::item &item = get_item(*i);
 
@@ -2806,6 +2833,10 @@ void DOSBoxMenu::item::layoutSubmenu(DOSBoxMenu &menu, bool isTopLevel) {
     else {
         x += screenBox.w + 2/*popup border*/;
     }
+#if defined(_WIN32_WCE)
+    const bool ce_side = menu.sideWidth != 0 && menu.menuBox.h > menu.menuBarHeight;
+    if (ce_side && isTopLevel) y = screenBox.y; /* beside the item, not below it */
+#endif
 
     popupBox.x = x;
     popupBox.y = y;
@@ -2862,6 +2893,12 @@ void DOSBoxMenu::item::layoutSubmenu(DOSBoxMenu &menu, bool isTopLevel) {
         new_y = popupBox.y;
         if ((new_y + (int)popupBox.h) > (int)menu.screenHeight)
             new_y = (int)menu.screenHeight - popupBox.h;
+#if defined(_WIN32_WCE)
+        if (ce_side) {
+            if (new_y < 0) new_y = 0;
+        }
+        else
+#endif
         if (new_y < ((int)menu.menuBarHeight - 1))
             new_y = ((int)menu.menuBarHeight - 1);
 
@@ -2881,6 +2918,11 @@ void DOSBoxMenu::item::layoutSubmenu(DOSBoxMenu &menu, bool isTopLevel) {
         new_x = popupBox.x;
         if ((new_x + (int)popupBox.w) > (int)menu.screenWidth)
             new_x = (int)menu.screenWidth - popupBox.w;
+#if defined(_WIN32_WCE)
+        /* side menu: popups open to the left, over the guest screen */
+        if (ce_side)
+            new_x = (isTopLevel ? (int)menu.menuBox.x : (int)screenBox.x - 2/*popup border*/) - (int)popupBox.w;
+#endif
         if (new_x < (int)0)
             new_x = (int)0;
 
@@ -2896,7 +2938,11 @@ void DOSBoxMenu::item::layoutSubmenu(DOSBoxMenu &menu, bool isTopLevel) {
     }
 
     /* 1 pixel border, top */
+#if defined(_WIN32_WCE)
+    if (!isTopLevel || ce_side) {
+#else
     if (!isTopLevel) {
+#endif
         borderTop = true;
         popupBox.y -= 1;
         popupBox.h += 1;

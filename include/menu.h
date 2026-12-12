@@ -526,6 +526,12 @@ class DOSBoxMenu {
         item_handle_t                   menuUserHoverAt = unassigned_item_handle;
     public:
         SDL_Rect                        menuBox = {0,0,0,0};
+#if defined(_WIN32_WCE)
+        /* CE: nonzero = the menu is a column this wide on the right of the window (the 800x480 screen
+         * has room beside a 640x480 guest but not above it); top level items are stacked in it */
+        unsigned int                    sideWidth = 0;
+        int                             ceItemsBottom = 0;  /* CE: y below the last top level item of the column */
+#endif
     public:
         inline bool isVisible(void) const {
             return menuVisible;

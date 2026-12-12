@@ -2195,6 +2195,128 @@ void GFX_TearDown(void) {
 bool DOSBox_isMenuVisible(void);
 void MenuShadeRect(int x,int y,int w,int h);
 void MenuDrawRect(int x,int y,int w,int h,Bitu color);
+/* CE: the menu may be a column on the right (DOSBoxMenu::sideWidth) instead of a bar on top */
+static inline bool CE_SideMenu(void) {
+#if defined(_WIN32_WCE)
+    return mainMenu.sideWidth != 0 && mainMenu.menuBox.h > mainMenu.menuBarHeight;
+#else
+    return false;
+#endif
+}
+static inline bool CE_InMenuBox(int x, int y) {
+    if (CE_SideMenu())
+        return x >= mainMenu.menuBox.x && y >= mainMenu.menuBox.y && y < (int)(mainMenu.menuBox.y + mainMenu.menuBox.h);
+    return y < (int)mainMenu.menuBox.h;
+}
+#if defined(_WIN32_WCE)
+/* CE pen pad: buttons in the free part of the menu column below the top level items.
+ *  Mouse L/R   : the guest mouse button, pressed while the pen is on it, at the current pointer
+ *  Shift/Ctrl/Alt: one-shot modifiers; a tap holds the key down in the guest until the next pen
+ *                stroke on the guest screen (or an L/R press) ends; a second tap releases it. */
+void MenuDrawText(int x,int y,const char *text,Bitu color,bool check);
+enum { CE_PAD_L, CE_PAD_R, CE_PAD_SHIFT, CE_PAD_CTRL, CE_PAD_ALT, CE_PAD_N };
+static const char *const ce_pad_label[CE_PAD_N] = { "Mouse L", "Mouse R", "Shift", "Ctrl", "Alt" };
+static SDL_Rect ce_pad_box[CE_PAD_N];
+static bool ce_pad_on[CE_PAD_N];
+static int ce_pad_pen = -1;     /* button the pen is down on */
+static bool ce_pad_valid = false;
+static void CE_PadLayout(void) {
+    ce_pad_valid = false;
+    if (!CE_SideMenu() || !mainMenu.isVisible()) return;
+    mainMenu.check_layout();
+    int top = std::max((int)mainMenu.menuBox.y, mainMenu.ceItemsBottom);
+    const int x0 = mainMenu.menuBox.x + 1, w = (int)mainMenu.menuBox.w - 1;
+    const int bottom = mainMenu.menuBox.y + (int)mainMenu.menuBox.h;
+    const int cols = w >= 120 ? 2 : 1, rows = (CE_PAD_N + cols - 1) / cols;
+    top += 8;
+    int rowh = (bottom - top) / rows;
+    if (rowh > 56) rowh = 56;
+    if (rowh < (int)mainMenu.fontCharHeight + 4) return; /* no room */
+    const int y0 = bottom - rowh * rows; /* keep them at the bottom, near the hand */
+    for (int i = 0; i < CE_PAD_N; i++) {
+        const int c = i % cols, r = i / cols;
+        ce_pad_box[i].x = (Sint16)(x0 + c * (w / cols) + 2);
+        ce_pad_box[i].y = (Sint16)(y0 + r * rowh + 2);
+        ce_pad_box[i].w = (Uint16)(w / cols - 4);
+        ce_pad_box[i].h = (Uint16)(rowh - 4);
+    }
+    ce_pad_valid = true;
+}
+static int CE_PadHit(int x, int y) {
+    if (!ce_pad_valid) return -1;
+    for (int i = 0; i < CE_PAD_N; i++) {
+        const SDL_Rect &b = ce_pad_box[i];
+        if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return i;
+    }
+    return -1;
+}
+/* the part of the column the pad owns (from its top row down), so moves there do not reach the menu */
+static bool CE_InPadArea(int x, int y) {
+    return ce_pad_valid && x >= mainMenu.menuBox.x && y >= ce_pad_box[0].y - 2;
+}
+static void CE_PadDraw(bool update) {
+    CE_PadLayout();
+    if (!ce_pad_valid) return;
+    if (SDL_MUSTLOCK(sdl.surface)) SDL_LockSurface(sdl.surface);
+    for (int i = 0; i < CE_PAD_N; i++) {
+        const SDL_Rect &b = ce_pad_box[i];
+        const bool lit = ce_pad_on[i] || ce_pad_pen == i;
+        MenuDrawRect(b.x, b.y, b.w, b.h, GFX_GetRGB(127, 127, 127));
+        MenuDrawRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, lit ? GFX_GetRGB(0, 0, 127) : GFX_GetRGB(79, 79, 79));
+    }
+    if (SDL_MUSTLOCK(sdl.surface)) SDL_UnlockSurface(sdl.surface);
+    for (int i = 0; i < CE_PAD_N; i++) {
+        const SDL_Rect &b = ce_pad_box[i];
+        const int tw = (int)(strlen(ce_pad_label[i]) * mainMenu.fontCharWidth);
+        MenuDrawText(b.x + (b.w - tw) / 2, b.y + (b.h - (int)mainMenu.fontCharHeight) / 2, ce_pad_label[i], GFX_GetRGB(255, 255, 255), false);
+    }
+    if (update) {
+        SDL_Rect r = mainMenu.menuBox;
+        r.y = (Sint16)(ce_pad_box[0].y - 2);
+        r.h = (Uint16)(mainMenu.menuBox.y + mainMenu.menuBox.h - r.y);
+        SDL_UpdateRects(sdl.surface, 1, &r);
+    }
+}
+static void CE_PadRedraw(void) {
+    if (!sdl.updating && !sdl.desktop.fullscreen) CE_PadDraw(true);
+    else mainMenu.setRedraw();
+}
+static const KBD_KEYS ce_pad_key[CE_PAD_N] = { KBD_NONE, KBD_NONE, KBD_leftshift, KBD_leftctrl, KBD_leftalt };
+/* a click or drag on the guest is over: let go of the one-shot modifiers */
+static void CE_PadReleaseMods(void) {
+    bool any = false;
+    for (int i = CE_PAD_SHIFT; i < CE_PAD_N; i++)
+        if (ce_pad_on[i]) { ce_pad_on[i] = false; KEYBOARD_AddKey(ce_pad_key[i], false); any = true; }
+    if (any) CE_PadRedraw();
+}
+/* pen down/up on the pad; returns true if the event belonged to the pad */
+static bool CE_PadButton(bool down, int x, int y) {
+    if (down) {
+        const int i = CE_PadHit(x, y);
+        if (i < 0) return CE_InPadArea(x, y);
+        ce_pad_pen = i;
+        if (i == CE_PAD_L || i == CE_PAD_R) {
+            Mouse_ButtonPressed(i == CE_PAD_L ? 0 : 1);
+            VMWARE_MouseButtonPressed(i == CE_PAD_L ? 0 : 1);
+        } else {
+            ce_pad_on[i] = !ce_pad_on[i];
+            KEYBOARD_AddKey(ce_pad_key[i], ce_pad_on[i]);
+        }
+        CE_PadRedraw();
+        return true;
+    }
+    if (ce_pad_pen < 0) return false;
+    const int i = ce_pad_pen;
+    ce_pad_pen = -1;
+    if (i == CE_PAD_L || i == CE_PAD_R) {
+        Mouse_ButtonReleased(i == CE_PAD_L ? 0 : 1);
+        VMWARE_MouseButtonReleased(i == CE_PAD_L ? 0 : 1);
+        CE_PadReleaseMods();
+    }
+    CE_PadRedraw();
+    return true;
+}
+#endif
 void GFX_DrawSDLMenu(DOSBoxMenu &menu, DOSBoxMenu::displaylist &dl) {
     menu.check_layout();
     if (!menu.needsRedraw() || (sdl.updating && !OpenGL_using())) {
@@ -2213,8 +2335,17 @@ void GFX_DrawSDLMenu(DOSBoxMenu &menu, DOSBoxMenu::displaylist &dl) {
     }
 
     if (&dl == &menu.display_list) { /* top level menu, draw background */
+#if defined(_WIN32_WCE)
+        if (CE_SideMenu()) { /* column: border on the left */
+            MenuDrawRect(menu.menuBox.x + 1, menu.menuBox.y, menu.menuBox.w - 1, menu.menuBox.h, GFX_GetRGB(63, 63, 63));
+            MenuDrawRect(menu.menuBox.x, menu.menuBox.y, 1, menu.menuBox.h, GFX_GetRGB(31, 31, 31));
+        }
+        else
+#endif
+        {
         MenuDrawRect(menu.menuBox.x, menu.menuBox.y, menu.menuBox.w, menu.menuBox.h - 1, GFX_GetRGB(63, 63, 63));
         MenuDrawRect(menu.menuBox.x, menu.menuBox.y + menu.menuBox.h - 1, menu.menuBox.w, 1, GFX_GetRGB(31, 31, 31));
+        }
     }
 
     if (mustLock) {
@@ -2231,6 +2362,9 @@ void GFX_DrawSDLMenu(DOSBoxMenu &menu, DOSBoxMenu::displaylist &dl) {
 
     menu.clearRedraw();
     menu.display_list.DrawDisplayList(menu,/*updateScreen*/false);
+#if defined(_WIN32_WCE)
+    if (&dl == &menu.display_list) CE_PadDraw(false);
+#endif
 
     if (!OpenGL_using()) {
 #if defined(C_SDL2)
@@ -4835,6 +4969,58 @@ void UpdateUserCursorScreenDimensions(void) {
 	}
 }
 
+#if defined(_WIN32_WCE)
+static int ce_last_mouse_x = -1, ce_last_mouse_y = -1;
+
+/* Graceful shutdown of a Windows 9x guest, requested by another program setting the named event
+ * "dosbox-x.ce.shutdown" instead of killing the process, so that the next boot does not run ScanDisk.
+ * Types Ctrl+Esc (Start menu), U (Shut Down...) and Enter (the default choice, power off) with a
+ * pause between the keys because the guest is slow. With APM the guest's power off ends DOSBox-X. */
+static HANDLE ce_shutdown_event = NULL;
+static void CE_ShutdownPoll(void) {
+    /* key, pressed, real-time ms to wait before this entry */
+    static const struct { KBD_KEYS key; bool pressed; unsigned wait; } seq[] = {
+        /* Esc twice first: closes a Start menu or menu left open by an earlier attempt */
+        { KBD_esc, true, 0 }, { KBD_esc, false, 500 }, { KBD_esc, true, 3000 }, { KBD_esc, false, 500 },
+        /* The guest runs at a fraction of real time and the first Start menu has to be loaded from
+         * disk, which took more than 15 s on the device: a "U" typed before the menu is up is lost. */
+        { KBD_leftctrl, true, 5000 }, { KBD_esc, true, 500 }, { KBD_esc, false, 500 }, { KBD_leftctrl, false, 500 },
+        { KBD_u, true, 45000 }, { KBD_u, false, 500 },
+        { KBD_enter, true, 45000 }, { KBD_enter, false, 500 },
+    };
+    static int step = -1, tries = 0;
+    static DWORD next = 0;
+    const DWORD now = GetTickCount();
+    if (step < 0) {
+        if (!ce_shutdown_event || WaitForSingleObject(ce_shutdown_event, 0) != WAIT_OBJECT_0) return;
+        tries = 0;
+        step = 0;
+        next = now;
+    }
+    if ((int)(now - next) < 0) return;
+    KEYBOARD_AddKey(seq[step].key, seq[step].pressed);
+    if (++step == (int)(sizeof(seq) / sizeof(seq[0]))) {
+        /* Still running 3 minutes later (the keys came while the desktop was loading, or a dialog
+         * was in the way): type the sequence again, up to 3 times in all. */
+        if (++tries < 3) {
+            step = 0;
+            next = now + 180000;
+        } else {
+            step = -1; /* give up; a new request starts over */
+        }
+        return;
+    }
+    next = now + seq[step].wait;
+}
+/* touch: the pen wobbles a few pixels while it is down, and Windows turns a press that moves 4 or
+ * more pixels into a drag. Moves within CE_TAP_SLOP of the press point are dropped until the pen
+ * leaves that square; a release that never left it is reported at the press point. */
+#define CE_TAP_SLOP 10
+static bool ce_pen_down = false, ce_pen_dragging = false;
+static int ce_pen_x, ce_pen_y;
+static bool ce_pad_pending_release = false;
+#endif
+
 static void HandleMouseMotion(SDL_MouseMotionEvent * motion) {
     bool inputToScreen = false;
 
@@ -4860,7 +5046,7 @@ static void HandleMouseMotion(SDL_MouseMotionEvent * motion) {
     if (Voodoo_OGL_Active()) {
         /* do NOT draw SDL menu in OpenGL mode when 3Dfx emulation is using OpenGL */
     }
-    else if (!sdl.mouse.locked && !sdl.desktop.fullscreen && mainMenu.isVisible() && motion->y < mainMenu.menuBox.h && Mouse_GetButtonState() == 0) {
+    else if (!sdl.mouse.locked && !sdl.desktop.fullscreen && mainMenu.isVisible() && CE_InMenuBox(motion->x, motion->y) && Mouse_GetButtonState() == 0) {
         skipdraw=true;
         GFX_SDLMenuTrackHover(mainMenu,mainMenu.display_list.itemFromPoint(mainMenu,motion->x,motion->y));
         skipdraw=false;
@@ -5043,7 +5229,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
         /* do NOT draw SDL menu in OpenGL mode when 3Dfx emulation is using OpenGL */
         mainMenu.menuUserHoverAt = DOSBoxMenu::unassigned_item_handle;
     }
-    else if (!sdl.mouse.locked && !sdl.desktop.fullscreen && mainMenu.isVisible() && button->y < mainMenu.menuBox.h) {
+    else if (!sdl.mouse.locked && !sdl.desktop.fullscreen && mainMenu.isVisible() && CE_InMenuBox(button->x, button->y)) {
         GFX_SDLMenuTrackHover(mainMenu,mainMenu.display_list.itemFromPoint(mainMenu,button->x,button->y));
         inMenu = true;
     }
@@ -5107,7 +5293,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
                     GFX_OpenGLRedrawScreen();
 
                     /* give the menu bar a drop shadow */
-                    MenuShadeRect(
+                    if (!CE_SideMenu()) MenuShadeRect(
                             (int)mainMenu.menuBox.x + (int)DOSBoxMenu::dropshadowX,
                             (int)mainMenu.menuBox.y + (int)mainMenu.menuBox.h,
                             (int)mainMenu.menuBox.w,
@@ -5137,7 +5323,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
                     MenuSaveScreen();
 
                     /* give the menu bar a drop shadow */
-                    MenuShadeRect(
+                    if (!CE_SideMenu()) MenuShadeRect(
                             (int)mainMenu.menuBox.x + (int)DOSBoxMenu::dropshadowX,
                             (int)mainMenu.menuBox.y + (int)mainMenu.menuBox.h,
                             (int)mainMenu.menuBox.w,
@@ -5147,11 +5333,13 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
                     uprect.y = mainMenu.menuBox.y + mainMenu.menuBox.h;
                     uprect.w = mainMenu.menuBox.w;
                     uprect.h = DOSBoxMenu::dropshadowY;
+                    if (!CE_SideMenu()) {
 #if defined(C_SDL2)
                     SDL_UpdateWindowSurfaceRects(sdl.window, &uprect, 1);
 #else
                     SDL_UpdateRects( sdl.surface, 1, &uprect );
 #endif
+                    }
 
                     /* show the menu */
                     mainMenu.get_item(mainMenu.menuUserAttentionAt).setHilight(mainMenu,true);
@@ -5434,7 +5622,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
                         }
 
                         /* give the menu bar a drop shadow */
-                        MenuShadeRect(
+                        if (!CE_SideMenu()) MenuShadeRect(
                                 (int)mainMenu.menuBox.x + (int)DOSBoxMenu::dropshadowX,
                                 (int)mainMenu.menuBox.y + (int)mainMenu.menuBox.h,
                                 (int)mainMenu.menuBox.w,
@@ -5880,6 +6068,10 @@ void GFX_EventsMouseProcess(const long x, const long y, const long rx, const lon
     const auto y2 = y1 + sdl.clip.h - 1;
     const auto in = x >= x1 && x <= x2 && y >= y1 && y <= y2;
 
+#if defined(_WIN32_WCE) && DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
+    /* the pen left the guest for the menu column or the pen pad: the guest pointer stays put */
+    if (CE_InMenuBox((int)x, (int)y)) { mouse_inside = in; return; }
+#endif
     if (mouse_inside && !in)
     {
         const auto x3 = max((int)x1, min((int)x2, (int)x));
@@ -5969,6 +6161,9 @@ bool gfx_in_mapper = false;
 
 void GFX_Events() {
     CheckMapperKeyboardLayout();
+#if defined(_WIN32_WCE)
+    CE_ShutdownPoll();
+#endif
 #if defined(C_SDL2) /* SDL 2.x---------------------------------- */
     //Don't poll too often. This can be heavy on the OS, especially Macs.
     //In idle mode 3000-4000 polls are done per second without this check.
@@ -6684,11 +6879,63 @@ void GFX_Events() {
             }
             break;
         case SDL_MOUSEMOTION:
+#if defined(_WIN32_WCE)
+            if (ce_pad_pen >= 0 || (!ce_pen_down && CE_InPadArea(event.motion.x, event.motion.y)))
+                break; /* the pen is on the pad: keep the guest pointer where it is */
+            if (ce_pen_down && !ce_pen_dragging) {
+                if (abs(event.motion.x - ce_pen_x) <= CE_TAP_SLOP && abs(event.motion.y - ce_pen_y) <= CE_TAP_SLOP)
+                    break;
+                ce_pen_dragging = true;
+                event.motion.xrel = (Sint16)(event.motion.x - ce_last_mouse_x);
+                event.motion.yrel = (Sint16)(event.motion.y - ce_last_mouse_y);
+            }
+            ce_last_mouse_x = event.motion.x;
+            ce_last_mouse_y = event.motion.y;
+#endif
             HandleMouseMotion(&event.motion);
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
+#if defined(_WIN32_WCE)
+            if (event.button.button == SDL_BUTTON_LEFT && !ce_pen_down &&
+                CE_PadButton(event.type == SDL_MOUSEBUTTONDOWN, event.button.x, event.button.y))
+                break;
+            if (event.button.button == SDL_BUTTON_LEFT) {
+                if (event.type == SDL_MOUSEBUTTONDOWN) {
+                    ce_pen_down = true;
+                    ce_pen_dragging = false;
+                    ce_pen_x = event.button.x;
+                    ce_pen_y = event.button.y;
+                } else {
+                    if (ce_pen_down && !ce_pen_dragging) {
+                        event.button.x = (Uint16)ce_pen_x;
+                        event.button.y = (Uint16)ce_pen_y;
+                    }
+                    if (ce_pen_down) ce_pad_pending_release = true;
+                    ce_pen_down = false;
+                }
+            }
+            /* SDL 1.x moves the pointer to a button event's position without sending a motion
+             * event. With a touch screen every tap lands somewhere new, so the guest saw the
+             * press at the old spot and then a drag to the tapped spot. Send the move first. */
+            if (event.button.x != ce_last_mouse_x || event.button.y != ce_last_mouse_y) {
+                SDL_Event mv;
+                memset(&mv, 0, sizeof(mv));
+                mv.motion.type = SDL_MOUSEMOTION;
+                mv.motion.state = SDL_GetMouseState(NULL, NULL);
+                mv.motion.x = event.button.x;
+                mv.motion.y = event.button.y;
+                mv.motion.xrel = (Sint16)(event.button.x - ce_last_mouse_x);
+                mv.motion.yrel = (Sint16)(event.button.y - ce_last_mouse_y);
+                ce_last_mouse_x = event.button.x;
+                ce_last_mouse_y = event.button.y;
+                HandleMouseMotion(&mv.motion);
+            }
+#endif
             HandleMouseButton(&event.button,&event.motion);
+#if defined(_WIN32_WCE)
+            if (ce_pad_pending_release) { ce_pad_pending_release = false; CE_PadReleaseMods(); }
+#endif
             break;
         case SDL_VIDEORESIZE:
             UpdateWindowDimensions(); // FIXME: Use SDL window dimensions, except that on Windows, SDL won't tell us our actual dimensions
@@ -8540,6 +8787,19 @@ void grGlideShutdown(void);
 int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 #if (defined __i386__ || defined __x86_64__) && (!defined IS_OLDMACOS && (defined BSD || defined LINUX))
     dropPrivilegesTemp();
+#endif
+#if defined(_WIN32_WCE)
+    /* one instance only: two of them do not fit in memory and stall the whole device.
+     * Checked before the first log line, which would truncate the running instance's log. */
+    SetLastError(0); /* CreateMutexW sets it only when the mutex exists */
+    if (CreateMutexW(NULL, FALSE, L"dosbox-x.ce.instance") && GetLastError() == ERROR_ALREADY_EXISTS)
+        return 1;
+    /* another program sets this event to have the guest shut down (CE_ShutdownPoll) */
+    ce_shutdown_event = CreateEventW(NULL, FALSE, FALSE, L"dosbox-x.ce.shutdown");
+    /* the window has no frame (output_surface.cpp); keep it at the top left of the screen */
+    SDL_putenv((char*)"SDL_VIDEO_WINDOW_POS=0,0");
+    ce_install_crash_handler();
+    ce_watchdog_start();
 #endif
     CommandLine com_line(argc,argv);
     Config myconf(&com_line);

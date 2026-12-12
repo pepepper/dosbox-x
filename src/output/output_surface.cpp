@@ -406,10 +406,25 @@ retry:
 
         if (mainMenu.isVisible()) menuheight = mainMenu.menuBox.h;
 #endif
+#if defined(_WIN32_WCE) && DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
+        /* CE: the menu is a column on the right (see DOSBoxMenu::sideWidth) using what the screen has
+         * left beside the guest, at least 80 pixels; the window has no frame (title bar). */
+        int menuwidth = 0;
+        mainMenu.sideWidth = 0;
+        if (mainMenu.isVisible()) {
+            menuwidth = GetSystemMetrics(SM_CXSCREEN) - (int)width - (int)(sdl.overscan_width * 2);
+            if (menuwidth < 80) menuwidth = 80;
+            mainMenu.sideWidth = (unsigned int)menuwidth;
+            menuheight = 0;
+        }
+#endif
 
         /* menu size and consideration of width and height */
         Bitu consider_height = height + (unsigned int)menuheight + (sdl.overscan_width * 2);
         Bitu consider_width = width + (sdl.overscan_width * 2);
+#if defined(_WIN32_WCE) && DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
+        consider_width += (unsigned int)menuwidth;
+#endif
 
         if (menu.maxwindow) {
             if (consider_height < currentWindowHeight)
@@ -455,6 +470,9 @@ retry:
 
             final_height = (int)max(max(consider_height, userResizeWindowHeight), (Bitu)(sdl.clip.y + sdl.clip.h)) - (int)menuheight - ((int)sdl.overscan_width * 2);
             final_width = (int)max(max(consider_width, userResizeWindowWidth), (Bitu)(sdl.clip.x + sdl.clip.w)) - ((int)sdl.overscan_width * 2);
+#if defined(_WIN32_WCE) && DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
+            final_width -= menuwidth;
+#endif
             ax = (final_width - (sdl.clip.x + sdl.clip.w)) / 2;
             ay = (final_height - (sdl.clip.y + sdl.clip.h)) / 2;
             if (ax < 0) ax = 0;
@@ -469,6 +487,9 @@ retry:
             final_width += (int)sdl.overscan_width * 2;
             final_height += (int)menuheight + (int)sdl.overscan_width * 2;
             sdl.clip.y += (int)menuheight;
+#if defined(_WIN32_WCE) && DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
+            final_width += menuwidth;
+#endif
 
             LOG_MSG("surface consider=%ux%u final=%ux%u",
                 (unsigned int)consider_width,
@@ -481,7 +502,11 @@ retry:
 #ifdef SDL_DOSBOX_X_SPECIAL
                 (unsigned int)SDL_HAX_NOREFRESH | (unsigned int)(setSizeButNotResize() ? SDL_HAX_NORESIZEWINDOW : 0) |
 #endif
+#if defined(_WIN32_WCE)
+                (unsigned int)SDL_NOFRAME);
+#else
                 (unsigned int)SDL_RESIZABLE);
+#endif
 
             sdl.deferred_resize = false;
             sdl.must_redraw_all = true;

@@ -2609,6 +2609,67 @@ static uint16_t mouse_y          = 0x8000; // ditto
 static int8_t mouse_wheel      = 0;
 static bool mouse_updated    = false;
 
+#if defined(_WIN32_WCE) || defined(DBX_VMWQ_TEST)
+#define VMW_QUEUE 1
+/* The guest driver (vbmouse) reads one state per PS/2 packet and drops the packet when nothing
+ * changed. On the slow device a tap's press and release often both arrive before the guest has
+ * read the press, so it saw only one of them (or the release was lost and the button stuck).
+ * Queue every button change with its position; each data read hands out one of them.
+ * A pen tap moves and presses at once. When the guest read "moved and pressed" in one state,
+ * Win95's list view stayed in its drag-detect loop (busy, ignoring the release, Ctrl-like toggling
+ * on the next click) until Esc. So the new position is queued with the old buttons first. */
+struct VmwButtonState { uint8_t buttons; uint16_t x, y; };
+static VmwButtonState vmw_queue[16];
+static unsigned vmw_queue_head = 0, vmw_queue_count = 0;
+static VmwButtonState vmw_last = { 0, 0x8000, 0x8000 }; /* last state queued or read by the guest */
+
+static void VmwQueueAdd(uint8_t buttons) {
+        if (vmw_queue_count == 16) { vmw_queue_head = (vmw_queue_head + 1) & 15; vmw_queue_count--; }
+        VmwButtonState &e = vmw_queue[(vmw_queue_head + vmw_queue_count) & 15];
+        e.buttons = buttons;
+        e.x = mouse_x;
+        e.y = mouse_y;
+        vmw_last = e;
+        vmw_queue_count++;
+}
+/* before a button change: queue the move to the current position with the old buttons */
+static void VmwQueueMoveFirst() {
+        if (mouse_x != vmw_last.x || mouse_y != vmw_last.y) VmwQueueAdd(mouse_buttons);
+}
+static void VmwQueuePush() { VmwQueueAdd(mouse_buttons); }
+/* vbmouse reads the backdoor once per PS/2 packet, but a button change can queue two
+ * entries (move-first + the change) for a single packet; without another packet the
+ * second one (e.g. the release after a drag) would wait for the next host event. */
+static void VmwQueueKick(Bitu /*val*/) {
+        if ((vmw_queue_count > 0 || mouse_updated) && KEYBOARD_AUX_Active()) {
+                KEYBOARD_AUX_Event(0, 0, mouse.buttons, 0);
+        }
+}
+/* A pen drag is press, a quick slide and a release, and on a slow guest the moves pile up and
+ * reach Windows together with the release. When the release comes right behind the move that
+ * started the drag (less than ~100 ms of guest time on a host test at 800 cycles), Win95's
+ * desktop/explorer drag loop never sees it and waits for the next click. So a release is held
+ * back until VMW_RELEASE_HOLD guest ms after the guest last read a move with a button down. */
+#define VMW_RELEASE_HOLD 200.0
+static VmwButtonState vmw_seen = { 0, 0x8000, 0x8000 }; /* last state the guest read */
+static double vmw_drag_t = -1e9;                           /* when it read a move with a button down */
+static void VmwSeen(uint8_t buttons, uint16_t x, uint16_t y) {
+        const uint8_t m = BUTTON_LEFT | BUTTON_RIGHT | BUTTON_MIDDLE;
+        if ((buttons & m) && (buttons & m) == (vmw_seen.buttons & m) && (x != vmw_seen.x || y != vmw_seen.y))
+                vmw_drag_t = PIC_FullIndex();
+        vmw_seen.buttons = buttons; vmw_seen.x = x; vmw_seen.y = y;
+}
+static bool VmwHoldRelease() {
+        const uint8_t next = vmw_queue_count ? vmw_queue[vmw_queue_head].buttons : mouse_buttons;
+        if ((vmw_seen.buttons & ~next & (BUTTON_LEFT | BUTTON_RIGHT | BUTTON_MIDDLE)) == 0) return false; /* the next state releases nothing */
+        const double now = PIC_FullIndex(), until = vmw_drag_t + VMW_RELEASE_HOLD;
+        if (now >= until) return false;
+        PIC_RemoveEvents(VmwQueueKick);
+        PIC_AddEvent(VmwQueueKick, (float)(until - now) + 0.5f);
+        return true;
+}
+#endif
+
 static int16_t mouse_diff_x     = 0;      // difference between host and guest mouse x coordinate (in host pixels)
 static int16_t mouse_diff_y     = 0;      // ditto
 
@@ -2629,15 +2690,50 @@ static inline void CmdGetVersion() {
 }
 
 static inline void CmdAbsPointerData() {
+#if defined(VMW_QUEUE)
+        if (vmw_queue_count > 0) {
+                const VmwButtonState &e = vmw_queue[vmw_queue_head];
+                reg_eax = e.buttons;
+                reg_ebx = e.x;
+                reg_ecx = e.y;
+                vmw_queue_head = (vmw_queue_head + 1) & 15;
+                vmw_queue_count--;
+                /* the position after the last queued change is reported with the next read */
+                if (vmw_queue_count == 0 && (e.x != mouse_x || e.y != mouse_y || e.buttons != mouse_buttons))
+                        mouse_updated = true;
+                if (vmw_queue_count > 0 || mouse_updated) {
+                        PIC_RemoveEvents(VmwQueueKick);
+                        PIC_AddEvent(VmwQueueKick, 2.0f);
+                }
+                VmwSeen(e.buttons, e.x, e.y);
+        } else
+#endif
+        {
         reg_eax = mouse_buttons;
         reg_ebx = mouse_x;
         reg_ecx = mouse_y;
+#if defined(VMW_QUEUE)
+        vmw_last.buttons = mouse_buttons; vmw_last.x = mouse_x; vmw_last.y = mouse_y;
+        VmwSeen(mouse_buttons, mouse_x, mouse_y);
+#endif
+        }
         reg_edx = (mouse_wheel >= 0) ? mouse_wheel : 256 + mouse_wheel;
 
         mouse_wheel = 0;
 }
 
 static inline void CmdAbsPointerStatus() {
+#if defined(VMW_QUEUE)
+        if (VmwHoldRelease()) {
+                reg_eax = 0; /* nothing yet: vbmouse drops this PS/2 packet, the kick brings another */
+                return;
+        }
+        if (vmw_queue_count > 0) {
+                reg_eax = 4 * vmw_queue_count;
+                mouse_updated = false;
+                return;
+        }
+#endif
         reg_eax = mouse_updated ? 4 : 0;
         mouse_updated = false;
 }
@@ -2697,6 +2793,9 @@ static Bitu PortRead(Bitu port, Bitu iolen) {
 // Notifications from external subsystems
 
 void VMWARE_MouseButtonPressed(uint8_t button) {
+#if defined(VMW_QUEUE)
+        if (button <= 2) VmwQueueMoveFirst();
+#endif
 
         switch (button) {
         case 0:
@@ -2712,11 +2811,17 @@ void VMWARE_MouseButtonPressed(uint8_t button) {
                 mouse_updated = true;
                 break;
         default:
-                break;
+                return;
         }
+#if defined(VMW_QUEUE)
+        VmwQueuePush();
+#endif
 }
 
 void VMWARE_MouseButtonReleased(uint8_t button) {
+#if defined(VMW_QUEUE)
+        if (button <= 2) VmwQueueMoveFirst();
+#endif
 
         switch (button) {
         case 0:
@@ -2732,8 +2837,11 @@ void VMWARE_MouseButtonReleased(uint8_t button) {
                 mouse_updated = true;
                 break;
         default:
-                break;
+                return;
         }
+#if defined(VMW_QUEUE)
+        VmwQueuePush();
+#endif
 }
 
 void VMWARE_MousePosition(uint16_t pos_x, uint16_t pos_y) {
